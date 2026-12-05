@@ -1,6 +1,7 @@
 import { app, BrowserWindow, nativeTheme, screen } from 'electron'
 import { join } from 'node:path'
 import type { Settings } from '@shared/types'
+import { ToggleGuard } from './toggleGuard'
 
 export type ResolvedTheme = 'dark' | 'light'
 
@@ -15,6 +16,8 @@ export function resolveTheme(setting: Settings['theme'], systemDark: boolean): R
 let win: BrowserWindow | null = null
 let getTheme: () => ResolvedTheme = () => 'dark'
 let quitting = false
+let created = false
+const guard = new ToggleGuard()
 
 const alive = (): BrowserWindow | null => (win && !win.isDestroyed() ? win : null)
 
@@ -34,9 +37,13 @@ export function sendToWindow(channel: string): void {
 
 export function createMainWindow(opts: { getTheme: () => ResolvedTheme }): BrowserWindow {
   getTheme = opts.getTheme
-  app.on('before-quit', () => {
-    quitting = true
-  })
+  if (!created) {
+    created = true // register process-wide listeners once
+    app.on('before-quit', () => {
+      quitting = true
+    })
+    nativeTheme.on('updated', applyTheme)
+  }
   win = new BrowserWindow({
     width: WIDTH,
     height: HEIGHT,
@@ -53,7 +60,10 @@ export function createMainWindow(opts: { getTheme: () => ResolvedTheme }): Brows
       sandbox: true
     }
   })
-  win.on('blur', () => hideWindow())
+  win.on('blur', () => {
+    if (alive()?.isVisible()) guard.markBlurHide()
+    hideWindow()
+  })
   win.on('close', (e) => {
     if (quitting) return
     e.preventDefault()
@@ -63,7 +73,6 @@ export function createMainWindow(opts: { getTheme: () => ResolvedTheme }): Brows
     const theme = getTheme()
     win?.webContents.send('theme:changed', theme)
   })
-  nativeTheme.on('updated', applyTheme)
   if (process.env['ELECTRON_RENDERER_URL']) win.loadURL(process.env['ELECTRON_RENDERER_URL'])
   else win.loadFile(join(__dirname, '../renderer/index.html'))
   return win
@@ -97,4 +106,10 @@ export function hideWindow(): void {
 export function toggleWindow(): void {
   if (alive()?.isVisible()) hideWindow()
   else showWindow()
+}
+
+/** Tray click: toggles, except right after the window hid itself on blur (that blur was caused by this click). */
+export function toggleWindowFromTray(): void {
+  if (!alive()?.isVisible() && guard.shouldIgnore()) return
+  toggleWindow()
 }

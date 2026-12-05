@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest'
-import { needsX11Relaunch, parseArgs } from '../../src/main/args'
+import { needsX11Relaunch, parseArgs, relaunchSpec } from '../../src/main/args'
 
 describe('parseArgs', () => {
   test('flags', () => {
@@ -21,5 +21,18 @@ describe('needsX11Relaunch', () => {
     expect(needsX11Relaunch('linux', { XDG_SESSION_TYPE: 'x11' }, ['e'])).toBe(false)
     expect(needsX11Relaunch('linux', {}, ['e'])).toBe(false)
     expect(needsX11Relaunch('win32', wl, ['e'])).toBe(false)
+  })
+})
+
+describe('relaunchSpec', () => {
+  test('AppImage: relaunches the AppImage file, not the vanishing mount path', () => {
+    const spec = relaunchSpec(['/tmp/.mount_x/konai', '--hidden'], { APPIMAGE: '/home/u/k.AppImage' }, '/tmp/.mount_x/konai')
+    expect(spec).toEqual({ execPath: '/home/u/k.AppImage', args: ['--hidden', '--ozone-platform=x11'] })
+  })
+  test('plain electron: keeps execPath and the app entry arg', () => {
+    expect(relaunchSpec(['/e/electron', '.', '--toggle'], {}, '/e/electron')).toEqual({
+      execPath: '/e/electron',
+      args: ['.', '--toggle', '--ozone-platform=x11']
+    })
   })
 })

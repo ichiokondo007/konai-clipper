@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, nativeTheme } from 'electron'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import type { Settings } from '@shared/types'
-import { needsX11Relaunch, parseArgs, X11_FLAG } from './args'
+import { needsX11Relaunch, parseArgs, relaunchSpec } from './args'
 import { setAutostart } from './autostart'
 import { ClipboardWatcher } from './clipboard/watcher'
 import { readFilePaths } from './clipboard/files'
@@ -18,12 +18,17 @@ import { dataPaths } from './paths'
 import { registerClipProtocol, registerClipScheme } from './protocol'
 import { loadSettings, saveSettings } from './settings'
 import { createTray } from './tray'
-import { applyTheme, createMainWindow, hideWindow, resolveTheme, sendToWindow, showWindow, toggleWindow } from './window'
+import { applyTheme, createMainWindow, hideWindow, resolveTheme, sendToWindow, showWindow, toggleWindow, toggleWindowFromTray } from './window'
 
 // KONAI_DEBUG=<file>: append lifecycle events to that file (stdout is detached after the x11 relaunch)
 const debugFile = process.env['KONAI_DEBUG']
 const debug = (...a: unknown[]): void => {
-  if (debugFile) appendFileSync(debugFile, `${a.join(' ')}\n`)
+  if (!debugFile) return
+  try {
+    appendFileSync(debugFile, `${a.join(' ')}\n`)
+  } catch {
+    /* the debug hook must never throw */
+  }
 }
 const HOUR_MS = 3_600_000
 
@@ -40,11 +45,15 @@ function start(): void {
   registerClipProtocol({ imagesDir: paths.images, thumbsDir: paths.thumbs, isKnownFilePath: (p) => repo.hasFilePath(p) })
 
   const runRetention = (): void => {
-    const s = settings
-    images.remove([...repo.purgeDeleted(), ...prune(db, Date.now(), { maxItems: s.maxItems, maxDays: s.maxDays })])
+    try {
+      const s = settings
+      images.remove([...repo.purgeDeleted(), ...prune(db, Date.now(), { maxItems: s.maxItems, maxDays: s.maxDays })])
+    } catch (err) {
+      debug('retention failed', err)
+    }
   }
   runRetention()
-  setInterval(runRetention, HOUR_MS)
+  const retentionTimer = setInterval(runRetention, HOUR_MS)
 
   const notifyChanged = (): void => sendToWindow('items:changed')
   const port = electronClipboardPort(clipboard, ClipboardItem)
@@ -88,7 +97,7 @@ function start(): void {
       onSettingsChanged(settings, prev)
     },
     show: showWindow,
-    toggle: toggleWindow
+    toggle: toggleWindowFromTray
   })
   applyAutostart()
 
@@ -100,7 +109,15 @@ function start(): void {
     } else showWindow()
   })
   app.on('window-all-closed', () => {}) // tray-resident: never quit on last window
-  app.on('quit', () => watcher.stop())
+  app.on('quit', () => {
+    watcher.stop()
+    clearInterval(retentionTimer)
+    try {
+      db.sqlite.close()
+    } catch {
+      /* already closed */
+    }
+  })
 
   if (!parseArgs(process.argv).hidden) showWindow()
   debug('ready', paths.db)
@@ -111,7 +128,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else if (needsX11Relaunch(process.platform, process.env, process.argv)) {
   app.releaseSingleInstanceLock()
-  app.relaunch({ args: [...process.argv.slice(1), X11_FLAG] })
+  app.relaunch(relaunchSpec(process.argv, process.env, process.execPath))
   app.exit(0)
 } else {
   app.whenReady().then(start)
