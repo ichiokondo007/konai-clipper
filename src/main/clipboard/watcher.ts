@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { NewItem, ItemRepository } from '../items/repository'
 import { isSecret } from './snapshot'
 import type { ClipboardPort } from './port'
@@ -5,8 +6,9 @@ import type { ClipboardPort } from './port'
 export interface WatcherDeps {
   port: ClipboardPort
   repo: ItemRepository
-  /** Reads the current clipboard (already frozen to a single OS read) into an item */
-  read: (port: ClipboardPort) => Promise<NewItem | null>
+  /** Reads the current clipboard (already frozen to a single OS read) into an item.
+   *  `imageSignature` is the watcher's memoized signature function: use it instead of the raw one so the image is not decoded again. */
+  read: (port: ClipboardPort, imageSignature: (png: Buffer) => string) => Promise<NewItem | null>
   /** Pixel-based identity of a PNG (raw bytes can differ between reads of the same clipboard content) */
   imageSignature: (png: Buffer) => string
   onChange: () => void
@@ -19,7 +21,13 @@ export interface WatcherDeps {
   log?: (msg: string, err: unknown) => void
 }
 
+const sha256 = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
+
+/** Result of imageSignature for one distinct byte sequence (a failure is remembered so it is not retried). */
+interface SigEntry { bytesHash: string; sig?: string; err?: unknown }
+
 export class ClipboardWatcher {
+  private sigCache: SigEntry | null = null
   private key: string | null = null
   private imageHash: string | null = null
   private imageCheckedAt = 0
@@ -37,6 +45,26 @@ export class ClipboardWatcher {
     this.recheckMs = deps.imageRecheckMs ?? 1500
     this.selfWriteTtlMs = deps.selfWriteTtlMs ?? 2000
     this.log = deps.log ?? ((m, e) => console.error(m, e))
+  }
+
+  /** imageSignature (a full decode) runs once per distinct byte sequence; re-checks of identical bytes cost one sha256. */
+  private signatureOf(bytes: Buffer): SigEntry {
+    const bytesHash = sha256(bytes)
+    if (this.sigCache?.bytesHash === bytesHash) return this.sigCache
+    let entry: SigEntry
+    try {
+      entry = { bytesHash, sig: this.deps.imageSignature(bytes) }
+    } catch (err) {
+      entry = { bytesHash, err }
+      this.log('image signature failed', err) // once per distinct bytes: the entry is cached
+    }
+    return (this.sigCache = entry)
+  }
+
+  private readonly memoSignature = (png: Buffer): string => {
+    const e = this.signatureOf(png)
+    if (e.err !== undefined) throw e.err
+    return e.sig!
   }
 
   /** Call right before writing to the clipboard ourselves. The next change within `selfWriteTtlMs` is not recorded;
@@ -79,9 +107,12 @@ export class ClipboardWatcher {
     const baseline = this.key === null
     let changed = key !== this.key
     let hash: string | null = this.imageHash
+    let undecodable = false
     if (hasImage && (changed || this.now() - this.imageCheckedAt >= this.recheckMs)) {
       const bytes = await port.getBytes('image/png')
-      hash = bytes ? this.deps.imageSignature(bytes) : null
+      const entry = bytes ? this.signatureOf(bytes) : null
+      undecodable = entry?.err !== undefined
+      hash = entry && !undecodable ? entry.sig! : null
       this.imageCheckedAt = this.now()
       if (!changed && hash !== this.imageHash) changed = true
     }
@@ -93,7 +124,7 @@ export class ClipboardWatcher {
       this.imageHash = hash
       this.failedKey = null
     }
-    if (baseline) return commit()
+    if (baseline || undecodable) return commit() // an image we cannot decode is skipped, not retried every tick
     if (this.deps.isPaused() || (await isSecret(types, port))) return commit()
     let self = this.selfWrite
     if (self && this.now() > self.until) self = this.selfWrite = null
@@ -103,7 +134,7 @@ export class ClipboardWatcher {
     }
     let item: NewItem | null
     try {
-      item = await this.deps.read(port)
+      item = await this.deps.read(port, this.memoSignature)
     } catch (err) {
       // retry once on the next tick (key stays uncommitted); give up and log after the second failure
       if (this.failedKey !== key) {

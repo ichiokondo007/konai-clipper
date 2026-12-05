@@ -62,7 +62,7 @@ function start(): void {
   const watcher = new ClipboardWatcher({
     port,
     repo,
-    read: (p) => readSnapshot(p, { readFiles: (types) => readFilePaths(p, process.platform, { types }), images, imageSignature }),
+    read: (p, sig) => readSnapshot(p, { readFiles: (types) => readFilePaths(p, process.platform, { types }), images, imageSignature: sig }),
     onChange: () => {
       debug('clipboard item recorded')
       notifyChanged()

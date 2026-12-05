@@ -128,14 +128,76 @@ describe('ClipboardWatcher', () => {
   })
 
   test('a different signature with identical types is recorded', async () => {
-    let sig = 'a'
-    const s = setup({ 'image/png': makePng(4, 4) }, { imageSignature: () => sig })
+    const s = setup({ 'image/png': makePng(4, 4) }, { imageSignature: (b) => b.toString('hex') })
     await s.watcher.tick()
-    sig = 'b'
+    s.set({ 'image/png': makePng(5, 5) }) // different bytes, different pixels
     s.clock.t += 1500
     await s.watcher.tick()
     expect(s.all()).toHaveLength(1)
     expect(s.onChange).toHaveBeenCalledTimes(1)
+  })
+
+  test('image held for 10 rechecks with identical bytes is decoded once', async () => {
+    const sig = vi.fn(fakeSig)
+    const s = setup({ 'image/png': makePng(4, 4) }, { imageSignature: sig })
+    await s.watcher.tick() // baseline
+    for (let i = 0; i < 10; i++) {
+      s.clock.t += 1500
+      await s.watcher.tick()
+    }
+    expect(sig).toHaveBeenCalledTimes(1)
+    expect(s.all()).toHaveLength(0)
+  })
+
+  test('re-encoded bytes with the same signature: one decode per distinct bytes, no new row', async () => {
+    const sig = vi.fn(() => 'same-pixels')
+    const s = setup({ 'image/png': makePng(4, 4) }, { imageSignature: sig })
+    await s.watcher.tick()
+    for (const n of [5, 6, 6, 6, 7, 7]) {
+      s.set({ 'image/png': makePng(n, n) })
+      s.clock.t += 1500
+      await s.watcher.tick()
+    }
+    expect(sig).toHaveBeenCalledTimes(4) // 4x4, 5x5, 6x6, 7x7
+    expect(s.all()).toHaveLength(0)
+  })
+
+  test('a new image is decoded once in total even though read() also needs its signature', async () => {
+    const sig = vi.fn(fakeSig)
+    const seen: string[] = []
+    const s = setup({ 'image/png': makePng(4, 4) }, {
+      imageSignature: sig,
+      read: async (p, memo) => {
+        const png = (await p.getBytes('image/png'))!
+        seen.push(memo(png))
+        return readStub(p)
+      }
+    })
+    await s.watcher.tick()
+    s.set({ 'image/png': makePng(5, 5) })
+    s.clock.t += 1500
+    await s.watcher.tick()
+    expect(s.all()).toHaveLength(1)
+    expect(sig).toHaveBeenCalledTimes(2) // baseline + new image; read() reused the cache
+    expect(seen).toHaveLength(1)
+  })
+
+  test('an undecodable image is logged once and not retried every tick', async () => {
+    const log = vi.fn()
+    const sig = vi.fn((_b: Buffer): string => { throw new Error('bad image') })
+    const s = setup({ 'text/plain': 'a' }, { imageSignature: sig, log })
+    await s.watcher.tick()
+    s.set({ 'text/plain': 'a', 'image/png': makePng(4, 4) })
+    for (let i = 0; i < 10; i++) {
+      s.clock.t += 400
+      await s.watcher.tick()
+    }
+    expect(sig).toHaveBeenCalledTimes(1)
+    expect(log).toHaveBeenCalledTimes(1)
+    expect(s.all()).toHaveLength(0)
+    s.set({ 'text/plain': 'next' })
+    await s.watcher.tick()
+    expect(s.all().map((i) => i.text)).toEqual(['next'])
   })
 
   test('a failing read is logged, records nothing, and polling continues', async () => {
