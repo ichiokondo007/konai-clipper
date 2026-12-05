@@ -63,6 +63,14 @@ export class ItemRepository {
     return row ? this.toItem(row) : null
   }
 
+  /** 未削除の file アイテムに記録されたパスか（完全一致）。 */
+  hasFilePath(path: string): boolean {
+    const rows = this.db.sqlite
+      .prepare('SELECT file_paths FROM items WHERE deleted_at IS NULL AND file_paths IS NOT NULL AND instr(file_paths, ?) > 0')
+      .all(JSON.stringify(path)) as { file_paths: string }[]
+    return rows.some((r) => (JSON.parse(r.file_paths) as string[]).includes(path))
+  }
+
   search(q: SearchQuery): Item[] {
     const where = ['deleted_at IS NULL', 'is_snippet = ?']
     const params: unknown[] = [q.tab === 'snippets' ? 1 : 0]

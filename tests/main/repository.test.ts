@@ -182,4 +182,15 @@ describe('ItemRepository', () => {
     expect(r2).toHaveLength(50)
     expect(ms2).toBeLessThan(50)
   }, 60_000) // 投入に数秒かかるのでタイムアウトを延ばす
+
+  test('hasFilePath matches recorded paths exactly and ignores deleted items', () => {
+    const repo = mk()
+    const { id } = repo.upsert(base({ kind: 'file', title: 'a.txt', text: null, filePaths: ['/h/a.txt', '/h/b "q".txt'], contentHash: 'f1' }))
+    expect(repo.hasFilePath('/h/a.txt')).toBe(true)
+    expect(repo.hasFilePath('/h/b "q".txt')).toBe(true)
+    expect(repo.hasFilePath('/h/a')).toBe(false)
+    expect(repo.hasFilePath('/h/c.txt')).toBe(false)
+    repo.softDelete(id)
+    expect(repo.hasFilePath('/h/a.txt')).toBe(false)
+  })
 })
