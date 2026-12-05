@@ -8,6 +8,7 @@ import { readFilePaths } from './clipboard/files'
 import { electronClipboardPort } from './clipboard/port'
 import { readSnapshot } from './clipboard/snapshot'
 import { writeItem } from './clipboard/writer'
+import { setupHotkey } from './hotkey'
 import { openDb } from './db/connection'
 import { nativeImageOps } from './images/native-ops'
 import { ImageStore } from './images/store'
@@ -79,8 +80,12 @@ function start(): void {
     notifyChanged
   })
 
-  // Task 13 hooks the global shortcut / double-Shift here.
-  const onSettingsChanged = (_s: Settings, _prev: Settings): void => {}
+  let disposeHotkey = setupHotkey(settings, toggleWindow, debug)
+  const onSettingsChanged = (s: Settings, prev: Settings): void => {
+    if (s.hotkeyMode === prev.hotkeyMode && s.accelerator === prev.accelerator) return
+    disposeHotkey()
+    disposeHotkey = setupHotkey(s, toggleWindow, debug)
+  }
 
   const applyAutostart = (): void => {
     if (app.isPackaged) setAutostart(settings.autostart) // dev runs would register the bare electron binary
@@ -110,6 +115,7 @@ function start(): void {
   })
   app.on('window-all-closed', () => {}) // tray-resident: never quit on last window
   app.on('quit', () => {
+    disposeHotkey()
     watcher.stop()
     clearInterval(retentionTimer)
     try {
