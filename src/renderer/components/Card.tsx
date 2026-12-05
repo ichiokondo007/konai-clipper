@@ -1,5 +1,5 @@
-import hljs from 'highlight.js/lib/common'
 import type { Item } from '@shared/types'
+import { highlighted } from '../lib/highlight'
 import { kindLabel } from '../lib/kind'
 import { relativeTime } from '../lib/time'
 
@@ -11,15 +11,6 @@ interface CardProps {
 
 function firstLines(text: string, n = 4): string {
   return text.split(/\r?\n/).slice(0, n).join('\n')
-}
-
-function highlighted(text: string, lang: string | null): string | null {
-  if (!lang || !hljs.getLanguage(lang)) return null
-  try {
-    return hljs.highlight(text, { language: lang }).value
-  } catch {
-    return null
-  }
 }
 
 function domainOf(url: string): string {

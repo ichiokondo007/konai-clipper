@@ -15,6 +15,11 @@ export interface KeyboardActions {
   clearQuery: () => void
   hideWindow: () => void
   nextTab: () => void
+  previewOpen: boolean
+  canOpenPreview: () => boolean
+  togglePreview: () => void
+  closePreview: () => void
+  stepPreview: (delta: -1 | 1) => void
 }
 
 const NAV: Record<string, NavKey> = {
@@ -33,6 +38,18 @@ export function useKeyboard(actions: KeyboardActions): void {
       const a = ref.current
       const inSearch = a.isSearchFocused()
       const stop = (): void => e.preventDefault()
+
+      if (a.previewOpen) {
+        // プレビュー表示中はキーをすべてプレビューに振り向ける（他のキーは無視）
+        if (e.ctrlKey || e.metaKey || e.altKey) return
+        if (e.key === 'Tab') return stop()
+        if (e.key === 'Escape') return stop(), a.closePreview()
+        if (e.key === ' ') return stop(), e.repeat ? undefined : a.closePreview()
+        if (e.key === 'Enter') return stop(), a.copyAt(a.selectedIndex)
+        if (e.key === 'ArrowLeft' || e.key === 'h') return stop(), a.stepPreview(-1)
+        if (e.key === 'ArrowRight' || e.key === 'l') return stop(), a.stepPreview(1)
+        return
+      }
 
       if (e.key === 'Tab') return stop(), a.nextTab()
       if (e.altKey && /^[1-9]$/.test(e.key)) {
@@ -54,7 +71,7 @@ export function useKeyboard(actions: KeyboardActions): void {
       if (e.key === '/') return stop(), a.focusSearch()
       if (e.key === 'Enter') return stop(), a.copyAt(a.selectedIndex)
       if (e.key === 'Delete') return stop(), e.repeat ? undefined : a.deleteSelected()
-      // Space（プレビュー）は Task 11 でここに追加する。この Task では何も消費しない。
+      if (e.key === ' ' && a.canOpenPreview()) return stop(), e.repeat ? undefined : a.togglePreview()
       const dir = NAV[e.key]
       if (dir) {
         stop()
