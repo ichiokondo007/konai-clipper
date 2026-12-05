@@ -200,6 +200,24 @@ describe('ClipboardWatcher', () => {
     expect(s.all().map((i) => i.text)).toEqual(['next'])
   })
 
+  test('a slow image fetch stretches the re-fetch gap (20x the fetch time)', async () => {
+    const data: Record<string, string | Buffer> = { 'image/png': makePng(4, 4) }
+    const inner = fakePort(data)
+    const clock = { t: 0 }
+    const port = { ...inner, getBytes: async (t: string) => { clock.t += 500; return inner.getBytes(t) } }
+    const s = setup({}, { port, now: () => clock.t })
+    await s.watcher.tick() // baseline fetch takes 500ms -> next gap 10000ms
+    inner.calls.length = 0
+    for (let i = 0; i < 10; i++) {
+      clock.t += 400
+      await s.watcher.tick()
+    }
+    expect(inner.calls.filter((c) => c === 'getBytes:image/png')).toHaveLength(0) // 4000ms < 10000ms
+    clock.t += 6000
+    await s.watcher.tick()
+    expect(inner.calls.filter((c) => c === 'getBytes:image/png')).toHaveLength(1)
+  })
+
   test('a failing read is logged, records nothing, and polling continues', async () => {
     const log = vi.fn()
     let fail = true

@@ -21,6 +21,10 @@ export interface WatcherDeps {
   log?: (msg: string, err: unknown) => void
 }
 
+/** Re-fetch gap = max(imageRecheckMs, fetch duration x this), so re-reading a huge image costs about 5% of a core */
+const RECHECK_FETCH_FACTOR = 20
+const MAX_RECHECK_MS = 30_000
+
 const sha256 = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
 
 /** Result of imageSignature for one distinct byte sequence (a failure is remembered so it is not retried). */
@@ -31,6 +35,8 @@ export class ClipboardWatcher {
   private key: string | null = null
   private imageHash: string | null = null
   private imageCheckedAt = 0
+  /** Gap before the next image re-fetch: grows with how long the last fetch took (a 5000x5000 PNG takes ~0.5s to read) */
+  private imageGapMs = 0
   private selfWrite: { until: number; hash?: string } | null = null
   private failedKey: string | null = null
   private running = false
@@ -43,6 +49,7 @@ export class ClipboardWatcher {
   constructor(private readonly deps: WatcherDeps) {
     this.now = deps.now ?? Date.now
     this.recheckMs = deps.imageRecheckMs ?? 1500
+    this.imageGapMs = this.recheckMs
     this.selfWriteTtlMs = deps.selfWriteTtlMs ?? 2000
     this.log = deps.log ?? ((m, e) => console.error(m, e))
   }
@@ -108,12 +115,14 @@ export class ClipboardWatcher {
     let changed = key !== this.key
     let hash: string | null = this.imageHash
     let undecodable = false
-    if (hasImage && (changed || this.now() - this.imageCheckedAt >= this.recheckMs)) {
+    if (hasImage && (changed || this.now() - this.imageCheckedAt >= this.imageGapMs)) {
+      const fetchStart = this.now()
       const bytes = await port.getBytes('image/png')
       const entry = bytes ? this.signatureOf(bytes) : null
       undecodable = entry?.err !== undefined
       hash = entry && !undecodable ? entry.sig! : null
       this.imageCheckedAt = this.now()
+      this.imageGapMs = Math.min(Math.max(this.recheckMs, (this.imageCheckedAt - fetchStart) * RECHECK_FETCH_FACTOR), MAX_RECHECK_MS)
       if (!changed && hash !== this.imageHash) changed = true
     }
     if (!hasImage) hash = null
