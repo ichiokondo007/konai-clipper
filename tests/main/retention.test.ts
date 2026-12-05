@@ -58,8 +58,28 @@ describe('prune', () => {
     const c = add('c', NOW - 500, { kind: 'image', imagePath: '/i/c.png', thumbPath: null })
     repo.softDelete(c)
     const keep = add('keep', NOW - 100, { imagePath: '/i/keep.png', thumbPath: '/t/keep.png' })
-    const paths = prune(db, NOW, opts)
+    const paths = prune(db, NOW + 61_000, opts)
     expect([...paths].sort()).toEqual(['/i/a.png', '/i/c.png', '/t/a.png'])
     expect(ids()).toEqual([b, keep])
+  })
+
+  test('soft-deleted rows inside the 60s undo window are kept', () => {
+    const { db, repo, add, ids } = setup()
+    const a = add('a', NOW - 10_000, { kind: 'image', imagePath: '/i/a.png', thumbPath: '/t/a.png' })
+    repo.softDelete(a) // deleted_at = NOW - 10_000
+    expect(prune(db, NOW + 40_000, opts)).toEqual([])
+    expect(ids()).toEqual([a])
+    expect(prune(db, NOW + 50_001, opts)).toEqual(['/i/a.png', '/t/a.png'])
+    expect(ids()).toEqual([])
+  })
+
+  test('does not return paths a live row with the same content hash still uses', () => {
+    const { db, repo, add, ids } = setup()
+    const old = add('img', NOW - 200_000, { kind: 'image', imagePath: '/i/h.png', thumbPath: '/t/h.png' })
+    repo.softDelete(old)
+    const again = add('img', NOW - 1000, { kind: 'image', imagePath: '/i/h.png', thumbPath: '/t/h.png' })
+    expect(again).not.toBe(old)
+    expect(prune(db, NOW, opts)).toEqual([])
+    expect(ids()).toEqual([again])
   })
 })

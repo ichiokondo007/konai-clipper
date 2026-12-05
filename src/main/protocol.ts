@@ -6,8 +6,6 @@ import { parseFileUrl } from '@shared/fileUrl'
 export interface FileAccessDeps {
   imagesDir: string
   thumbsDir: string
-  /** DB に記録されたファイルパス（file 種別のアイテム）か */
-  isKnownFilePath: (p: string) => boolean
 }
 
 const isInside = (dir: string, p: string): boolean => {
@@ -15,11 +13,11 @@ const isInside = (dir: string, p: string): boolean => {
   return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
 }
 
-/** images/thumbs 配下、または DB に記録されたパスだけ許可する。`..` は resolve で正規化してから判定。 */
+/** images/thumbs 配下だけ許可する。`..` は resolve で正規化してから判定。 */
 export function isAllowedFilePath(p: string, deps: FileAccessDeps): boolean {
   if (!isAbsolute(p)) return false
   const norm = resolve(p)
-  return isInside(deps.imagesDir, norm) || isInside(deps.thumbsDir, norm) || deps.isKnownFilePath(norm)
+  return isInside(deps.imagesDir, norm) || isInside(deps.thumbsDir, norm)
 }
 
 /** app ready より前に呼ぶ。 */

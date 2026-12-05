@@ -44,7 +44,7 @@ function start(): void {
   const db = openDb(paths.db)
   const repo = new ItemRepository(db)
   const images = new ImageStore({ images: paths.images, thumbs: paths.thumbs }, nativeImageOps)
-  registerClipProtocol({ imagesDir: paths.images, thumbsDir: paths.thumbs, isKnownFilePath: (p) => repo.hasFilePath(p) })
+  registerClipProtocol({ imagesDir: paths.images, thumbsDir: paths.thumbs })
 
   const runRetention = (): void => {
     try {

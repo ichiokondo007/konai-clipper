@@ -118,15 +118,44 @@ describe('ItemRepository', () => {
     expect(repo.search(hist())).toHaveLength(1)
   })
 
-  test('purgeDeleted removes rows and returns image paths', () => {
-    const repo = mk()
-    const a = repo.upsert(base({ kind: 'image', text: null, imagePath: '/x/a.png', thumbPath: '/x/a_t.png', contentHash: 'img' }))
+  const imgRow = (hash = 'img') =>
+    base({ kind: 'image', text: null, imagePath: `/x/${hash}.png`, thumbPath: `/t/${hash}.png`, contentHash: hash })
+
+  test('purgeDeleted removes rows deleted before the undo window and returns image paths', () => {
+    let t = 1000
+    const repo = mk(() => t)
+    const a = repo.upsert(imgRow())
     const live = repo.upsert(txt('live'))
     repo.softDelete(a.id)
-    expect(repo.purgeDeleted().sort()).toEqual(['/x/a.png', '/x/a_t.png'])
+    t += 60_001
+    expect(repo.purgeDeleted().sort()).toEqual(['/t/img.png', '/x/img.png'])
     expect(repo.get(a.id)).toBeNull()
     expect(repo.get(live.id)).not.toBeNull()
     expect(repo.purgeDeleted()).toEqual([])
+  })
+
+  test('purgeDeleted keeps rows still inside the 60s undo window', () => {
+    let t = 1000
+    const repo = mk(() => t)
+    const a = repo.upsert(imgRow())
+    repo.softDelete(a.id)
+    t += 59_000
+    expect(repo.purgeDeleted()).toEqual([])
+    repo.restore(a.id)
+    expect(repo.get(a.id)).not.toBeNull()
+  })
+
+  test('purgeDeleted does not return paths still used by a live row with the same content hash', () => {
+    let t = 1000
+    const repo = mk(() => t)
+    const a = repo.upsert(imgRow())
+    repo.softDelete(a.id)
+    t += 1000
+    const again = repo.upsert(imgRow()) // re-copied: new live row, same files
+    expect(again.id).not.toBe(a.id)
+    t += 60_000
+    expect(repo.purgeDeleted()).toEqual([])
+    expect(repo.get(again.id)?.imagePath).toBe('/x/img.png')
   })
 
   test('file item reports filesMissing when a path does not exist', () => {
@@ -182,15 +211,4 @@ describe('ItemRepository', () => {
     expect(r2).toHaveLength(50)
     expect(ms2).toBeLessThan(50)
   }, 60_000) // 投入に数秒かかるのでタイムアウトを延ばす
-
-  test('hasFilePath matches recorded paths exactly and ignores deleted items', () => {
-    const repo = mk()
-    const { id } = repo.upsert(base({ kind: 'file', title: 'a.txt', text: null, filePaths: ['/h/a.txt', '/h/b "q".txt'], contentHash: 'f1' }))
-    expect(repo.hasFilePath('/h/a.txt')).toBe(true)
-    expect(repo.hasFilePath('/h/b "q".txt')).toBe(true)
-    expect(repo.hasFilePath('/h/a')).toBe(false)
-    expect(repo.hasFilePath('/h/c.txt')).toBe(false)
-    repo.softDelete(id)
-    expect(repo.hasFilePath('/h/a.txt')).toBe(false)
-  })
 })

@@ -15,6 +15,19 @@ interface Row {
 const COLS = `id, kind, title, text, html, rtf, lang, image_path, thumb_path, width, height, file_paths,
   content_hash, created_at, last_used_at, is_snippet, is_pinned`
 
+/** 削除の取り消しを受け付ける時間。これより新しい論理削除行は物理削除しない。 */
+export const UNDO_WINDOW_MS = 60_000
+
+export interface PathRow { image_path: string | null; thumb_path: string | null }
+
+/** 画像ファイルは内容ハッシュ名なので、同じ内容を再コピーした行が同じファイルを指す。
+ *  行を消した後に呼び、まだ残っている行が参照していないパスだけを返す。 */
+export function unreferencedPaths(sqlite: Db['sqlite'], rows: PathRow[]): string[] {
+  const paths = [...new Set(rows.flatMap((r) => [r.image_path, r.thumb_path]).filter((p): p is string => !!p))]
+  const used = sqlite.prepare('SELECT 1 FROM items WHERE image_path = @p OR thumb_path = @p LIMIT 1')
+  return paths.filter((p) => !used.get({ p }))
+}
+
 const fileNames = (paths: string[] | null): string =>
   (paths ?? []).map((p) => basename(p.replace(/\\/g, '/'))).join(' ')
 
@@ -63,14 +76,6 @@ export class ItemRepository {
     return row ? this.toItem(row) : null
   }
 
-  /** 未削除の file アイテムに記録されたパスか（完全一致）。 */
-  hasFilePath(path: string): boolean {
-    const rows = this.db.sqlite
-      .prepare('SELECT file_paths FROM items WHERE deleted_at IS NULL AND file_paths IS NOT NULL AND instr(file_paths, ?) > 0')
-      .all(JSON.stringify(path)) as { file_paths: string }[]
-    return rows.some((r) => (JSON.parse(r.file_paths) as string[]).includes(path))
-  }
-
   search(q: SearchQuery): Item[] {
     const where = ['deleted_at IS NULL', 'is_snippet = ?']
     const params: unknown[] = [q.tab === 'snippets' ? 1 : 0]
@@ -104,15 +109,17 @@ export class ItemRepository {
       .run(id)
   }
 
-  /** 論理削除済みの行を物理削除し、消すべき画像・サムネイルのパスを返す。 */
+  /** 削除から UNDO_WINDOW_MS 以上経った論理削除済みの行を物理削除し、消すべき画像・サムネイルのパスを返す。
+   *  残っている行が参照しているパスは返さない。 */
   purgeDeleted(): string[] {
     const { sqlite } = this.db
+    const cutoff = this.now() - UNDO_WINDOW_MS
     return sqlite.transaction(() => {
       const rows = sqlite
-        .prepare('SELECT image_path, thumb_path FROM items WHERE deleted_at IS NOT NULL')
-        .all() as { image_path: string | null; thumb_path: string | null }[]
-      sqlite.prepare('DELETE FROM items WHERE deleted_at IS NOT NULL').run()
-      return rows.flatMap((r) => [r.image_path, r.thumb_path]).filter((p): p is string => !!p)
+        .prepare('SELECT image_path, thumb_path FROM items WHERE deleted_at IS NOT NULL AND deleted_at < ?')
+        .all(cutoff) as PathRow[]
+      sqlite.prepare('DELETE FROM items WHERE deleted_at IS NOT NULL AND deleted_at < ?').run(cutoff)
+      return unreferencedPaths(sqlite, rows)
     })()
   }
 
