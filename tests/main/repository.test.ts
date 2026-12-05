@@ -1,0 +1,167 @@
+import { describe, test, expect } from 'vitest'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { openDb } from '../../src/main/db/connection'
+import { ItemRepository, type NewItem } from '../../src/main/items/repository'
+
+const base = (o: Partial<NewItem> = {}): NewItem => ({
+  kind: 'text', title: 'hello', text: 'hello', html: null, rtf: null, lang: null,
+  imagePath: null, thumbPath: null, width: null, height: null, filePaths: null, contentHash: 'h1', ...o
+})
+const hist = (limit = 50) => ({ text: '', tab: 'history' as const, limit })
+const q = (text: string) => ({ text, tab: 'history' as const, limit: 50 })
+const mk = (now: () => number = () => 1000) => new ItemRepository(openDb(':memory:'), now)
+const txt = (text: string, hash = text) => base({ title: text, text, contentHash: hash })
+
+describe('ItemRepository', () => {
+  test('upsert of same hash bumps lastUsedAt instead of inserting', () => {
+    let t = 1000
+    const repo = new ItemRepository(openDb(':memory:'), () => t)
+    const a = repo.upsert(base())
+    t = 2000
+    const b = repo.upsert(base())
+    expect(a.created).toBe(true)
+    expect(b).toEqual({ id: a.id, created: false })
+    expect(repo.get(a.id)!.lastUsedAt).toBe(2000)
+    expect(repo.get(a.id)!.createdAt).toBe(1000)
+    expect(repo.search(hist())).toHaveLength(1)
+  })
+
+  test('search orders by lastUsedAt desc and markUsed moves to top', () => {
+    let t = 1000
+    const repo = new ItemRepository(openDb(':memory:'), () => t)
+    const a = repo.upsert(txt('first'))
+    t = 2000
+    const b = repo.upsert(txt('second'))
+    expect(repo.search(hist()).map((i) => i.id)).toEqual([b.id, a.id])
+    t = 3000
+    repo.markUsed(a.id)
+    expect(repo.search(hist()).map((i) => i.id)).toEqual([a.id, b.id])
+  })
+
+  test('search finds 3+ char Japanese substring via FTS', () => {
+    const repo = mk()
+    repo.upsert(txt('定例ミーティング議事録'))
+    expect(repo.search(q('ミーティング'))).toHaveLength(1)
+  })
+
+  test('search finds 2-char Japanese query', () => {
+    const repo = mk()
+    repo.upsert(txt('定例ミーティング議事録'))
+    expect(repo.search(q('議事'))).toHaveLength(1)
+    expect(repo.search(q('存在'))).toHaveLength(0)
+  })
+
+  test('LIKE wildcards in short queries are literal', () => {
+    const repo = mk()
+    repo.upsert(txt('abc'))
+    expect(repo.search(q('%'))).toHaveLength(0)
+    expect(repo.search(q('_'))).toHaveLength(0)
+  })
+
+  test('search treats FTS syntax as literal', () => {
+    const repo = mk()
+    repo.upsert(txt('a "quoted" (x) -y*'))
+    expect(repo.search(q('"quoted"'))).toHaveLength(1)
+    expect(repo.search(q('(x)'))).toHaveLength(1)
+    expect(repo.search(q('-y*'))).toHaveLength(1)
+    expect(repo.search(q('zzz'))).toHaveLength(0)
+  })
+
+  test('search ANDs multiple words', () => {
+    const repo = mk()
+    repo.upsert(txt('docker compose up'))
+    repo.upsert(txt('docker run'))
+    const r = repo.search(q('docker compose'))
+    expect(r).toHaveLength(1)
+    expect(r[0].text).toBe('docker compose up')
+  })
+
+  test('tab separates history and snippets', () => {
+    const db = openDb(':memory:')
+    const repo = new ItemRepository(db, () => 1)
+    const a = repo.upsert(txt('one'))
+    db.sqlite.prepare('UPDATE items SET is_snippet = 1 WHERE id = ?').run(a.id)
+    expect(repo.search(hist())).toHaveLength(0)
+    expect(repo.search({ text: '', tab: 'snippets', limit: 50 })).toHaveLength(1)
+    expect(repo.get(a.id)!.isSnippet).toBe(true)
+  })
+
+  test('softDelete hides from search, restore brings it back', () => {
+    const repo = mk()
+    const a = repo.upsert(txt('keep me'))
+    repo.softDelete(a.id)
+    expect(repo.search(hist())).toHaveLength(0)
+    expect(repo.search(q('keep'))).toHaveLength(0)
+    repo.restore(a.id)
+    expect(repo.search(hist())).toHaveLength(1)
+    expect(repo.search(q('keep'))).toHaveLength(1)
+  })
+
+  test('after softDelete, same content can be inserted as new row', () => {
+    const repo = mk()
+    const a = repo.upsert(base())
+    repo.softDelete(a.id)
+    const b = repo.upsert(base())
+    expect(b.created).toBe(true)
+    expect(b.id).not.toBe(a.id)
+    expect(repo.findByHash('h1')!.id).toBe(b.id)
+  })
+
+  test('restore is a no-op when a live row with the same hash now exists', () => {
+    const repo = mk()
+    const a = repo.upsert(base())
+    repo.softDelete(a.id)
+    repo.upsert(base())
+    expect(() => repo.restore(a.id)).not.toThrow()
+    expect(repo.search(hist())).toHaveLength(1)
+  })
+
+  test('purgeDeleted removes rows and returns image paths', () => {
+    const repo = mk()
+    const a = repo.upsert(base({ kind: 'image', text: null, imagePath: '/x/a.png', thumbPath: '/x/a_t.png', contentHash: 'img' }))
+    const live = repo.upsert(txt('live'))
+    repo.softDelete(a.id)
+    expect(repo.purgeDeleted().sort()).toEqual(['/x/a.png', '/x/a_t.png'])
+    expect(repo.get(a.id)).toBeNull()
+    expect(repo.get(live.id)).not.toBeNull()
+    expect(repo.purgeDeleted()).toEqual([])
+  })
+
+  test('file item reports filesMissing when a path does not exist', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'konai-'))
+    const real = join(dir, 'report.txt')
+    writeFileSync(real, 'x')
+    const repo = mk()
+    const a = repo.upsert(base({ kind: 'file', title: 'report.txt', text: null, filePaths: [real, '/no/such/file'], contentHash: 'f' }))
+    const item = repo.get(a.id)!
+    expect(item.filesMissing).toBe(true)
+    expect(item.filePaths).toHaveLength(2)
+    expect(repo.search(q('report'))[0].filesMissing).toBe(true)
+    const b = repo.upsert(base({ kind: 'file', title: 'x', text: null, filePaths: [real], contentHash: 'f2' }))
+    expect(repo.get(b.id)!.filesMissing).toBe(false)
+  })
+
+  test('file names are searchable', () => {
+    const repo = mk()
+    repo.upsert(base({ kind: 'file', title: '1 file', text: null, filePaths: ['/home/u/見積書.pdf'], contentHash: 'f' }))
+    expect(repo.search(q('見積書'))).toHaveLength(1)
+  })
+
+  test('search of 20000 rows returns within 50ms', () => {
+    const db = openDb(':memory:')
+    const repo = new ItemRepository(db, () => 1)
+    db.sqlite.transaction(() => {
+      for (let i = 0; i < 20000; i++) {
+        repo.upsert(txt(i % 100 === 0 ? `議事録テンプレート ${i}` : `適当な本文 number ${i} lorem ipsum`, `h${i}`))
+      }
+    })()
+    repo.search(q('テンプレ')) // warm-up
+    const s = performance.now()
+    const r = repo.search(q('テンプレ'))
+    const ms = performance.now() - s
+    expect(r).toHaveLength(50)
+    expect(ms).toBeLessThan(50)
+  }, 60_000) // 投入に数秒かかるのでタイムアウトを延ばす
+})
