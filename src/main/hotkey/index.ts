@@ -1,5 +1,4 @@
 import { globalShortcut } from 'electron'
-import { UiohookKey } from 'uiohook-napi'
 import type { Settings } from '@shared/types'
 import { DoubleTapDetector } from './doubleTap'
 
@@ -10,8 +9,6 @@ export function hotkeyPlan(settings: Settings, env: NodeJS.ProcessEnv, platform:
   if (platform === 'linux' && env['XDG_SESSION_TYPE'] === 'wayland') return 'none'
   return settings.hotkeyMode === 'double-shift' ? 'uiohook' : 'accelerator'
 }
-
-const isShift = (code: number): boolean => code === UiohookKey.Shift || code === UiohookKey.ShiftRight
 
 /** Registers the configured hotkey and returns a function that undoes it. */
 export function setupHotkey(settings: Settings, toggle: () => void, log: (...a: unknown[]) => void = () => {}): () => void {
@@ -38,19 +35,31 @@ export function setupHotkey(settings: Settings, toggle: () => void, log: (...a: 
   let disposed = false
   let stop: (() => void) | undefined
   import('uiohook-napi')
-    .then(({ uIOhook }) => {
+    .then(({ uIOhook, UiohookKey }) => {
       if (disposed) return
       const det = new DoubleTapDetector(toggle)
-      const kind = (code: number): 'shift' | 'other' => (isShift(code) ? 'shift' : 'other')
-      const onDown = (e: { keycode: number }): void => det.keyDown(kind(e.keycode), Date.now())
-      const onUp = (e: { keycode: number }): void => det.keyUp(kind(e.keycode), Date.now())
+      const kind = (code: number): 'shift' | 'other' =>
+        code === UiohookKey.Shift || code === UiohookKey.ShiftRight ? 'shift' : 'other'
+      const onDown = (e: { keycode: number }): void => det.keyDown(kind(e.keycode), Date.now(), e.keycode)
+      const onUp = (e: { keycode: number }): void => det.keyUp(kind(e.keycode), Date.now(), e.keycode)
       uIOhook.on('keydown', onDown)
       uIOhook.on('keyup', onUp)
-      uIOhook.start()
+      // assign cleanup before start() so a partial start (start() throwing) is still undone on dispose
       stop = () => {
         uIOhook.off('keydown', onDown)
         uIOhook.off('keyup', onUp)
-        uIOhook.stop()
+        try {
+          uIOhook.stop()
+        } catch {
+          /* never started */
+        }
+      }
+      try {
+        uIOhook.start()
+      } catch (err) {
+        stop()
+        stop = undefined
+        throw err
       }
     })
     .catch((err) => log('hotkey: uiohook failed to start', err))

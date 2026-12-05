@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { DoubleTapDetector } from '../../src/main/hotkey/doubleTap'
 import { hotkeyPlan } from '../../src/main/hotkey'
 import type { Settings } from '@shared/types'
@@ -51,6 +51,29 @@ describe('DoubleTapDetector', () => {
     const { d, count } = make()
     for (const t of [0, 100, 200]) { d.keyDown('shift', t); d.keyUp('shift', t + 30) }
     expect(count()).toBe(1)
+  })
+})
+
+describe('left/right shift', () => {
+  test('pressing the other shift while one is held does not end the press early', () => {
+    let n = 0
+    const d = new DoubleTapDetector(() => n++)
+    d.keyDown('shift', 0, 42); d.keyDown('shift', 10, 54); d.keyUp('shift', 20, 42)
+    d.keyDown('shift', 30, 42) // still held right shift: not a new press
+    d.keyUp('shift', 40, 42); d.keyUp('shift', 50, 54)
+    expect(n).toBe(0) // a single press, one tap
+    d.keyDown('shift', 100, 54); d.keyUp('shift', 140, 54)
+    expect(n).toBe(1)
+  })
+})
+
+describe('lazy uiohook', () => {
+  test('loading the hotkey module and calling hotkeyPlan never loads uiohook-napi', async () => {
+    vi.resetModules()
+    vi.doMock('uiohook-napi', () => { throw new Error('uiohook-napi must not load') })
+    const mod = await import('../../src/main/hotkey')
+    expect(mod.hotkeyPlan({ hotkeyMode: 'accelerator' } as Settings, {}, 'linux')).toBe('accelerator')
+    vi.doUnmock('uiohook-napi')
   })
 })
 
