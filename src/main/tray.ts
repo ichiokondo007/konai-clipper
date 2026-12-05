@@ -11,7 +11,8 @@ export interface TrayDeps {
 
 /** On GNOME the tray icon needs the AppIndicator/KStatusNotifierItem shell extension to be visible. */
 export function createTray(deps: TrayDeps): { refresh: () => void } {
-  const dir = join(app.getAppPath(), 'resources')
+  // packaged: electron-builder extraResources puts them at <resources>/resources (outside the asar)
+  const dir = app.isPackaged ? join(process.resourcesPath, 'resources') : join(app.getAppPath(), 'resources')
   const icon = nativeImage.createFromPath(join(dir, 'tray-32.png'))
   icon.addRepresentation({ scaleFactor: 0.5, buffer: nativeImage.createFromPath(join(dir, 'tray-16.png')).toPNG() })
   const tray = new Tray(icon)

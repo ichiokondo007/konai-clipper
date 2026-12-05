@@ -4,6 +4,7 @@
   "description": "Clipboard manager for Windows and Linux",
   "main": "./out/main/index.js",
   "license": "MIT",
+  "author": "ichio kon",
   "private": true,
   "scripts": {
     "dev": "electron-vite dev -- --ozone-platform=x11",

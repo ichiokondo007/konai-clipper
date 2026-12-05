@@ -1,6 +1,6 @@
-// Generates resources/tray-{16,32}.png (a plain clipboard glyph). Run: node scripts/make-tray-icon.cjs
+// Generates resources/tray-{16,32}.png and build/icon.png (512px, accent purple on transparent). Run: node scripts/make-tray-icon.cjs
 const { deflateSync } = require('node:zlib')
-const { writeFileSync } = require('node:fs')
+const { writeFileSync, mkdirSync } = require('node:fs')
 const { join } = require('node:path')
 
 function crc32(buf) {
@@ -18,13 +18,15 @@ const chunk = (type, data) => {
   const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td))
   return Buffer.concat([len, td, crc])
 }
-function png(size, inside) {
+function png(size, inside, rgb = [0xe6, 0xe6, 0xee], ss = 1) {
   const raw = Buffer.alloc((size * 4 + 1) * size)
   for (let y = 0; y < size; y++) {
     raw[y * (size * 4 + 1)] = 0
     for (let x = 0; x < size; x++) {
       const o = y * (size * 4 + 1) + 1 + x * 4
-      if (inside(x / size, y / size)) raw.set([0xe6, 0xe6, 0xee, 0xff], o)
+      let hit = 0 // ss x ss supersampling for smooth edges
+      for (let sy = 0; sy < ss; sy++) for (let sx = 0; sx < ss; sx++) if (inside((x + (sx + 0.5) / ss) / size, (y + (sy + 0.5) / ss) / size)) hit++
+      if (hit) raw.set([...rgb, Math.round((255 * hit) / (ss * ss))], o)
     }
   }
   const ihdr = Buffer.alloc(13)
@@ -40,3 +42,5 @@ const glyph = (u, v) => {
   return clip || line || (board && !hole)
 }
 for (const s of [16, 32]) writeFileSync(join(__dirname, '..', 'resources', `tray-${s}.png`), png(s, glyph))
+mkdirSync(join(__dirname, '..', 'build'), { recursive: true })
+writeFileSync(join(__dirname, '..', 'build', 'icon.png'), png(512, glyph, [0x8b, 0x7c, 0xf6], 3))

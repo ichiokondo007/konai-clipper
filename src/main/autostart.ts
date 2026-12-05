@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { app } from 'electron'
 
 export const desktopEntry = (execPath: string): string =>
-  ['[Desktop Entry]', 'Type=Application', 'Name=konai-clipper', `Exec="${execPath}" --hidden`, 'X-GNOME-Autostart-enabled=true', ''].join('\n')
+  ['[Desktop Entry]', 'Type=Application', 'Name=konai-clipper', `Exec="${execPath}" --ozone-platform=x11 --hidden`, 'X-GNOME-Autostart-enabled=true', ''].join('\n')
 
 const defaultFile = (): string => join(homedir(), '.config', 'autostart', 'konai-clipper.desktop')
 

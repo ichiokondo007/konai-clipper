@@ -131,10 +131,17 @@ function start(): void {
 
 if (!app.requestSingleInstanceLock()) {
   // Another instance holds the lock; Electron forwards our argv (e.g. --toggle) to it. Never relaunch here.
+  debug('lock denied, forwarding to running instance')
   app.quit()
 } else if (needsX11Relaunch(process.platform, process.env, process.argv)) {
   app.releaseSingleInstanceLock()
-  app.relaunch(relaunchSpec(process.argv, process.env, process.execPath))
+  const spec = relaunchSpec(process.argv, process.env, process.execPath)
+  debug('relaunching under x11:', spec.execPath, spec.args.join(' '))
+  // Electron's browser process cannot FUSE-mount (fusermount fails with EPERM under its no_new_privs), so the relaunched
+  // AppImage must extract itself instead of mounting. Slower, but only when the x11 flag was not already passed
+  // (the .desktop entry and the autostart entry pass it, so normal starts never get here).
+  if (process.env.APPIMAGE) process.env.APPIMAGE_EXTRACT_AND_RUN = '1'
+  app.relaunch(spec)
   app.exit(0)
 } else {
   app.whenReady().then(start)

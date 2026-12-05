@@ -1,0 +1,27 @@
+appId: io.github.konai-clipper # 公開時に見直し
+productName: konai-clipper
+directories:
+  buildResources: build
+files:
+  - out/**
+  - package.json
+asarUnpack:
+  - node_modules/better-sqlite3/**
+  - node_modules/uiohook-napi/**
+extraResources:
+  - from: resources
+    to: resources
+linux:
+  target: AppImage
+  category: Utility
+  executableArgs:
+    - --ozone-platform=x11
+  desktop:
+    entry:
+      Name: konai-clipper
+      Comment: Clipboard history manager
+      StartupWMClass: konai-clipper
+win:
+  target: nsis
+artifactName: ${productName}-${version}.${ext}
+npmRebuild: false # both native modules ship N-API/ABI-stable prebuilds; rebuilding needs X11 dev headers
