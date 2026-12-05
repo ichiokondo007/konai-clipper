@@ -54,12 +54,11 @@ export default function App(): React.JSX.Element {
     if (idx < 0) setPreviewId(null)
     else setSelectedIndex(idx)
   }, [items, previewId])
-  // 閉じたらグリッドへフォーカスを戻す（オーバーレイ内クリックで失われても Space が効くように）
-  const wasPreviewing = useRef(false)
-  useEffect(() => {
-    if (wasPreviewing.current && previewId === null) gridRef.current?.focus()
-    wasPreviewing.current = previewId !== null
-  }, [previewId])
+  // ユーザー操作で閉じたときだけグリッドへフォーカスを戻す（onShown などの自動クローズでは検索欄のフォーカスを奪わない）
+  const closePreview = (): void => {
+    setPreviewId(null)
+    gridRef.current?.focus()
+  }
   useEffect(() => setSelectedIndex((i) => Math.min(i, Math.max(items.length - 1, 0))), [items])
 
   const expireToast = useCallback(() => setDeletedId(null), [])
@@ -92,7 +91,7 @@ export default function App(): React.JSX.Element {
       return items.length > 0 && (el === null || el === document.body || el === gridRef.current)
     },
     togglePreview: () => setPreviewId(items[selectedIndex]?.id ?? null),
-    closePreview: () => setPreviewId(null),
+    closePreview,
     stepPreview: step,
     itemCount: items.length,
     columns,
@@ -139,7 +138,7 @@ export default function App(): React.JSX.Element {
       {previewItem && (
         <PreviewOverlay
           item={previewItem}
-          onClose={() => setPreviewId(null)}
+          onClose={closePreview}
           onCopy={() => copyAt(items.indexOf(previewItem))}
           onPrev={() => step(-1)}
           onNext={() => step(1)}

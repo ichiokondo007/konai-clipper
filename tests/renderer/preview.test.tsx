@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { Item } from '@shared/types'
 import App from '../../src/renderer/App'
 
@@ -191,4 +191,15 @@ test('an items reload does not swap the previewed item; if it vanishes the previ
   items = items.filter((i) => i.id !== 2)
   notify()
   await waitFor(() => expect(dialog()).toBeNull())
+})
+
+test('re-showing the window while previewing closes it and leaves focus in the search box', async () => {
+  let shown: () => void = () => {}
+  api.onShown = vi.fn((cb: () => void) => { shown = cb; return () => {} })
+  const search = await setup()
+  const grid = await toGrid(search)
+  fireEvent.keyDown(grid, { key: ' ' })
+  act(() => shown())
+  expect(dialog()).toBeNull()
+  await waitFor(() => expect(document.activeElement).toBe(search))
 })
