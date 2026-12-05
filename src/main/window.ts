@@ -1,5 +1,6 @@
 import { app, BrowserWindow, nativeTheme, screen } from 'electron'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { Settings } from '@shared/types'
 import { ToggleGuard } from './toggleGuard'
 
@@ -11,6 +12,19 @@ const BG: Record<ResolvedTheme, string> = { dark: '#1b1c22', light: '#f6f6f9' } 
 
 export function resolveTheme(setting: Settings['theme'], systemDark: boolean): ResolvedTheme {
   return setting === 'system' ? (systemDark ? 'dark' : 'light') : setting
+}
+
+/** アプリ自身のページ（ハッシュ違いは同一とみなす）以外への遷移は許可しない。 */
+export function isAllowedNavigation(url: string, appUrl: string): boolean {
+  try {
+    const a = new URL(url)
+    const b = new URL(appUrl)
+    a.hash = ''
+    b.hash = ''
+    return a.href === b.href
+  } catch {
+    return false
+  }
 }
 
 let win: BrowserWindow | null = null
@@ -73,8 +87,15 @@ export function createMainWindow(opts: { getTheme: () => ResolvedTheme }): Brows
     const theme = getTheme()
     win?.webContents.send('theme:changed', theme)
   })
-  if (process.env['ELECTRON_RENDERER_URL']) win.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  else win.loadFile(join(__dirname, '../renderer/index.html'))
+  const devUrl = process.env['ELECTRON_RENDERER_URL']
+  const indexHtml = join(__dirname, '../renderer/index.html')
+  const appUrl = devUrl ?? pathToFileURL(indexHtml).href
+  win.webContents.on('will-navigate', (e, url) => {
+    if (!isAllowedNavigation(url, appUrl)) e.preventDefault()
+  })
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  if (devUrl) win.loadURL(devUrl)
+  else win.loadFile(indexHtml)
   return win
 }
 
