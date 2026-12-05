@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { forwardRef, useEffect, useRef, useState } from 'react'
 import type { Item } from '@shared/types'
 import { Card } from './Card'
 
@@ -13,7 +13,10 @@ interface CardGridProps {
   columns: 3 | 4
 }
 
-export function CardGrid({ items, selectedIndex, onSelect, columns }: CardGridProps): React.JSX.Element {
+export const CardGrid = forwardRef<HTMLDivElement, CardGridProps>(function CardGrid(
+  { items, selectedIndex, onSelect, columns },
+  outerRef
+) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = ref.current?.children[selectedIndex] as HTMLElement | undefined
@@ -21,8 +24,13 @@ export function CardGrid({ items, selectedIndex, onSelect, columns }: CardGridPr
   }, [selectedIndex])
   return (
     <div
-      ref={ref}
-      className="grid flex-1 content-start gap-2 overflow-y-auto p-3"
+      ref={(el) => {
+        ref.current = el
+        if (typeof outerRef === 'function') outerRef(el)
+        else if (outerRef) outerRef.current = el
+      }}
+      tabIndex={-1}
+      className="grid flex-1 content-start gap-2 overflow-y-auto p-3 outline-none"
       style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
     >
       {items.map((item, i) => (
@@ -30,7 +38,7 @@ export function CardGrid({ items, selectedIndex, onSelect, columns }: CardGridPr
       ))}
     </div>
   )
-}
+})
 
 export function useColumns(): 3 | 4 {
   const [cols, setCols] = useState<3 | 4>(() => columnsFor(window.innerWidth))

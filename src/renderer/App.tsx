@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { CardGrid, useColumns } from './components/CardGrid'
 import { Rail } from './components/Rail'
 import { SearchBar } from './components/SearchBar'
 import { TabBar, type Tab } from './components/TabBar'
+import { Toast } from './components/Toast'
 import { useItems } from './hooks/useItems'
+import { useKeyboard } from './hooks/useKeyboard'
 
 function systemTheme(): 'dark' | 'light' {
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
@@ -13,9 +15,12 @@ export default function App(): React.JSX.Element {
   const [tab, setTab] = useState<Tab>('history')
   const [query, setQuery] = useState('')
   const [selectedIndex, setSelectedIndex] = useState(0)
-  const { items } = useItems(query, tab)
+  const [, setTick] = useState(0)
+  const [deletedId, setDeletedId] = useState<number | null>(null)
+  const { items, reload } = useItems(query, tab)
   const columns = useColumns()
   const searchRef = useRef<HTMLInputElement>(null)
+  const gridRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     document.documentElement.dataset.theme = systemTheme()
@@ -30,12 +35,48 @@ export default function App(): React.JSX.Element {
         setQuery('')
         setSelectedIndex(0)
         searchRef.current?.focus()
+        setTick((n) => n + 1) // 「5分前」などの相対時刻を再計算させる
       }),
     []
   )
 
   useEffect(() => setSelectedIndex(0), [query, tab])
   useEffect(() => setSelectedIndex((i) => Math.min(i, Math.max(items.length - 1, 0))), [items])
+
+  const expireToast = useCallback(() => setDeletedId(null), [])
+
+  const undoDelete = (): void => {
+    if (deletedId === null) return
+    const id = deletedId
+    setDeletedId(null)
+    void window.clipper.restoreItem(id).then(reload)
+  }
+
+  useKeyboard({
+    itemCount: items.length,
+    columns,
+    selectedIndex,
+    query,
+    isSearchFocused: () => document.activeElement === searchRef.current,
+    select: setSelectedIndex,
+    copyAt: (i) => {
+      const item = items[i]
+      if (item) void window.clipper.copyItem(item.id)
+    },
+    deleteSelected: () => {
+      const item = items[selectedIndex]
+      if (!item) return
+      void window.clipper.deleteItem(item.id).then(() => {
+        setDeletedId(item.id)
+        reload()
+      })
+    },
+    focusSearch: () => searchRef.current?.focus(),
+    focusGrid: () => gridRef.current?.focus(),
+    clearQuery: () => setQuery(''),
+    hideWindow: () => window.clipper.hideWindow(),
+    nextTab: () => setTab((t) => (t === 'history' ? 'snippets' : 'history'))
+  })
 
   return (
     <div className="flex h-screen flex-col bg-bg text-text">
@@ -50,12 +91,13 @@ export default function App(): React.JSX.Element {
             {tab === 'snippets' ? 'スニペットはまだありません' : query ? '見つかりませんでした' : 'まだ何もコピーされていません'}
           </div>
         ) : (
-          <CardGrid items={items} selectedIndex={selectedIndex} onSelect={setSelectedIndex} columns={columns} />
+          <CardGrid ref={gridRef} items={items} selectedIndex={selectedIndex} onSelect={setSelectedIndex} columns={columns} />
         )}
       </div>
       <footer className="border-t border-border px-3 py-1.5 text-[11px] text-muted">
         Enter コピー · Space プレビュー · Delete 削除
       </footer>
+      {deletedId !== null && <Toast id={deletedId} onUndo={undoDelete} onExpire={expireToast} />}
     </div>
   )
 }

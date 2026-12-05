@@ -11,9 +11,12 @@ export function useItems(query: string, tab: Tab = 'history'): { items: Item[]; 
 
   useEffect(() => {
     let stale = false
-    void window.clipper.search({ text: query, tab, limit: 200 }).then((r) => {
-      if (!stale) setItems(r)
-    })
+    window.clipper
+      .search({ text: query, tab, limit: 200 })
+      .then((r) => {
+        if (!stale) setItems(r)
+      })
+      .catch((err) => console.error('search failed', err))
     return () => {
       stale = true
     }

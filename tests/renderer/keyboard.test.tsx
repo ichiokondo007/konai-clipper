@@ -1,0 +1,175 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { Item } from '@shared/types'
+import App from '../../src/renderer/App'
+
+function item(id: number): Item {
+  return {
+    id, kind: 'text', title: `item-${id}`, text: `item-${id}`, html: null, rtf: null, lang: null,
+    imagePath: null, thumbPath: null, width: null, height: null, filePaths: null, filesMissing: false,
+    contentHash: `h${id}`, createdAt: Date.now(), lastUsedAt: Date.now(), isSnippet: false, isPinned: false
+  }
+}
+
+let items: Item[]
+let shown: () => void
+let api: Record<string, any> & { search: ReturnType<typeof vi.fn> }
+
+beforeEach(() => {
+  items = [1, 2, 3, 4, 5].map(item)
+  api = {
+    search: vi.fn(async () => items),
+    copyItem: vi.fn(async () => {}),
+    deleteItem: vi.fn(async (id: number) => {
+      items = items.filter((i) => i.id !== id)
+    }),
+    restoreItem: vi.fn(async () => {}),
+    hideWindow: vi.fn(),
+    fileUrl: (p: string) => p,
+    onShown: vi.fn((cb: () => void) => {
+      shown = cb
+      return () => {}
+    }),
+    onItemsChanged: vi.fn(() => () => {}),
+    onThemeChanged: vi.fn(() => () => {})
+  }
+  vi.stubGlobal('clipper', api)
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+async function setup(): Promise<HTMLInputElement> {
+  render(<App />)
+  await screen.findByText('item-1')
+  return screen.getByLabelText('検索') as HTMLInputElement
+}
+
+async function toGrid(search: HTMLInputElement): Promise<void> {
+  fireEvent.keyDown(search, { key: 'ArrowDown' })
+  await waitFor(() => expect(document.activeElement).not.toBe(search))
+}
+
+test('Enter copies the selected item', async () => {
+  const search = await setup()
+  await toGrid(search)
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
+  fireEvent.keyDown(document.activeElement!, { key: 'Enter' })
+  expect(api.copyItem).toHaveBeenCalledWith(2)
+})
+
+test('Enter in the search box copies the selected (first) item', async () => {
+  const search = await setup()
+  fireEvent.keyDown(search, { key: 'Enter' })
+  expect(api.copyItem).toHaveBeenCalledWith(1)
+})
+
+test('Alt+3 copies the third item', async () => {
+  const search = await setup()
+  await toGrid(search)
+  fireEvent.keyDown(document.activeElement!, { key: '3', altKey: true })
+  expect(api.copyItem).toHaveBeenCalledWith(3)
+})
+
+test('hjkl move selection in the grid', async () => {
+  const search = await setup()
+  await toGrid(search)
+  fireEvent.keyDown(document.activeElement!, { key: 'l' })
+  fireEvent.keyDown(document.activeElement!, { key: 'l' })
+  fireEvent.keyDown(document.activeElement!, { key: 'h' })
+  fireEvent.keyDown(document.activeElement!, { key: 'Enter' })
+  expect(api.copyItem).toHaveBeenCalledWith(2)
+})
+
+test('Delete deletes, selection stays at same index, and toast undo restores', async () => {
+  const search = await setup()
+  await toGrid(search)
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
+  fireEvent.keyDown(document.activeElement!, { key: 'Delete' })
+  expect(api.deleteItem).toHaveBeenCalledWith(2)
+  await screen.findByText('削除しました')
+  await waitFor(() => expect(screen.queryByText('item-2')).toBeNull())
+  fireEvent.keyDown(document.activeElement!, { key: 'Enter' })
+  expect(api.copyItem).toHaveBeenCalledWith(3)
+  fireEvent.click(screen.getByText('元に戻す'))
+  expect(api.restoreItem).toHaveBeenCalledWith(2)
+  await waitFor(() => expect(screen.queryByText('削除しました')).toBeNull())
+})
+
+test('toast disappears after 5 seconds', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const search = await setup()
+  await toGrid(search)
+  fireEvent.keyDown(document.activeElement!, { key: 'Delete' })
+  await screen.findByText('削除しました')
+  act(() => {
+    vi.advanceTimersByTime(5100)
+  })
+  expect(screen.queryByText('削除しました')).toBeNull()
+})
+
+test('typing j in search box does not move selection', async () => {
+  const search = await setup()
+  fireEvent.keyDown(search, { key: 'j' })
+  fireEvent.keyDown(search, { key: 'Enter' })
+  expect(api.copyItem).toHaveBeenCalledWith(1)
+})
+
+test('ArrowDown from search focuses the grid', async () => {
+  const search = await setup()
+  await toGrid(search)
+  expect(document.activeElement).not.toBe(document.body)
+})
+
+test('slash from the grid focuses search', async () => {
+  const search = await setup()
+  await toGrid(search)
+  fireEvent.keyDown(document.activeElement!, { key: '/' })
+  expect(document.activeElement).toBe(search)
+})
+
+test('Escape in empty search hides window; with text it clears first', async () => {
+  const search = await setup()
+  fireEvent.change(search, { target: { value: 'abc' } })
+  fireEvent.keyDown(search, { key: 'Escape' })
+  expect(search.value).toBe('')
+  expect(api.hideWindow).not.toHaveBeenCalled()
+  fireEvent.keyDown(search, { key: 'Escape' })
+  expect(api.hideWindow).toHaveBeenCalledTimes(1)
+})
+
+test('Escape in grid hides window', async () => {
+  const search = await setup()
+  await toGrid(search)
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  expect(api.hideWindow).toHaveBeenCalledTimes(1)
+})
+
+test('Tab switches tabs', async () => {
+  const search = await setup()
+  fireEvent.keyDown(search, { key: 'Tab' })
+  expect(screen.getByRole('tab', { name: 'スニペット' }).getAttribute('aria-selected')).toBe('true')
+})
+
+test('onShown resets query, focus and selection', async () => {
+  const search = await setup()
+  await toGrid(search)
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
+  fireEvent.change(search, { target: { value: 'x' } })
+  act(() => shown())
+  expect(search.value).toBe('')
+  expect(document.activeElement).toBe(search)
+})
+
+test('a failed search keeps previous items', async () => {
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+  await setup()
+  api.search.mockRejectedValueOnce(new Error('boom'))
+  act(() => shown())
+  fireEvent.change(screen.getByLabelText('検索'), { target: { value: 'z' } })
+  await waitFor(() => expect(err).toHaveBeenCalled())
+  expect(screen.getByText('item-1')).toBeTruthy()
+  err.mockRestore()
+})
