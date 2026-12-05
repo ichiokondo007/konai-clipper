@@ -48,7 +48,7 @@ export class ItemRepository {
   }
 
   markUsed(id: number): void {
-    this.db.sqlite.prepare('UPDATE items SET last_used_at = ? WHERE id = ?').run(this.now(), id)
+    this.db.sqlite.prepare('UPDATE items SET last_used_at = ? WHERE id = ? AND deleted_at IS NULL').run(this.now(), id)
   }
 
   get(id: number): Item | null {

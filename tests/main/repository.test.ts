@@ -143,6 +143,17 @@ describe('ItemRepository', () => {
     expect(repo.get(b.id)!.filesMissing).toBe(false)
   })
 
+  test('markUsed does not bump soft-deleted rows', () => {
+    let t = 1000
+    const repo = new ItemRepository(openDb(':memory:'), () => t)
+    const a = repo.upsert(txt('gone'))
+    repo.softDelete(a.id)
+    t = 5000
+    repo.markUsed(a.id)
+    const row = (repo as any).db.sqlite.prepare('SELECT last_used_at FROM items WHERE id = ?').get(a.id)
+    expect(row.last_used_at).toBe(1000)
+  })
+
   test('file names are searchable', () => {
     const repo = mk()
     repo.upsert(base({ kind: 'file', title: '1 file', text: null, filePaths: ['/home/u/見積書.pdf'], contentHash: 'f' }))
@@ -163,5 +174,12 @@ describe('ItemRepository', () => {
     const ms = performance.now() - s
     expect(r).toHaveLength(50)
     expect(ms).toBeLessThan(50)
+
+    repo.search(q('議事')) // 2文字クエリ（LIKE 経路）
+    const s2 = performance.now()
+    const r2 = repo.search(q('議事'))
+    const ms2 = performance.now() - s2
+    expect(r2).toHaveLength(50)
+    expect(ms2).toBeLessThan(50)
   }, 60_000) // 投入に数秒かかるのでタイムアウトを延ばす
 })
