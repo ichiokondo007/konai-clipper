@@ -124,11 +124,62 @@ describe('ClipboardWatcher', () => {
     await s.watcher.tick()
     s.set({ 'text/plain': 'b' })
     await expect(s.watcher.tick()).resolves.toBeUndefined()
+    await expect(s.watcher.tick()).resolves.toBeUndefined() // second failure for the same copy: logged
     expect(log).toHaveBeenCalledTimes(1)
     expect(s.all()).toHaveLength(0)
     fail = false
     s.set({ 'text/plain': 'c' }); await s.watcher.tick()
     expect(s.all().map((i) => i.text)).toEqual(['c'])
+  })
+
+  test('transient failure then success records the item', async () => {
+    const log = vi.fn()
+    let fail = true
+    const s = setup({ 'text/plain': 'a' }, { log, read: async (p) => { if (fail) throw new Error('boom'); return readStub(p) } })
+    await s.watcher.tick()
+    s.set({ 'text/plain': 'b' })
+    await s.watcher.tick() // fails, not committed
+    fail = false
+    await s.watcher.tick() // retried
+    expect(s.all().map((i) => i.text)).toEqual(['b'])
+    expect(log).not.toHaveBeenCalled()
+  })
+
+  test('two consecutive failures for the same copy log once and stop retrying', async () => {
+    const log = vi.fn()
+    const s = setup({ 'text/plain': 'a' }, { log, read: async () => { throw new Error('boom') } })
+    await s.watcher.tick()
+    s.set({ 'text/plain': 'b' })
+    for (let i = 0; i < 4; i++) await s.watcher.tick()
+    expect(log).toHaveBeenCalledTimes(1)
+    expect(s.all()).toHaveLength(0)
+  })
+
+  test('self-write of unchanged content, then a real copy is still recorded', async () => {
+    const s = setup({ 'text/plain': 'a' })
+    await s.watcher.tick()
+    s.watcher.expectSelfWrite('text:a') // item A picked while A is already on the clipboard
+    await s.watcher.tick()
+    s.clock.t += 500
+    s.set({ 'text/plain': 'b' }); await s.watcher.tick()
+    expect(s.all().map((i) => i.text)).toEqual(['b'])
+  })
+
+  test('self-write with hash skips only the matching content', async () => {
+    const s = setup({ 'text/plain': 'a' })
+    await s.watcher.tick()
+    s.watcher.expectSelfWrite('text:mine')
+    s.set({ 'text/plain': 'mine' }); await s.watcher.tick()
+    expect(s.all()).toHaveLength(0)
+  })
+
+  test('self-write expectation expires', async () => {
+    const s = setup({ 'text/plain': 'a' })
+    await s.watcher.tick()
+    s.watcher.expectSelfWrite()
+    s.clock.t += 2500
+    s.set({ 'text/plain': 'b' }); await s.watcher.tick()
+    expect(s.all().map((i) => i.text)).toEqual(['b'])
   })
 
   test('uses one frozen read per tick when the port supports freeze', async () => {
@@ -163,9 +214,15 @@ describe('writeItem', () => {
     const port = fakePort({})
     const png = makePng(2, 2)
     const readFile = vi.fn(() => png)
-    await writeItem({ ...base, kind: 'image', imagePath: '/img/a.png' }, { port, platform: 'linux', readFile })
+    await writeItem({ ...base, kind: 'image', imagePath: '/img/a.png' }, { port, platform: 'linux', readFile, exists: () => true })
     expect(readFile).toHaveBeenCalledWith('/img/a.png')
     expect(port.writes).toEqual([{ 'image/png': png }])
+  })
+
+  test('image with a missing imagePath writes nothing', async () => {
+    const port = fakePort({})
+    await writeItem({ ...base, kind: 'image', imagePath: '/img/gone.png' }, { port, platform: 'linux', exists: () => false })
+    expect(port.writes).toEqual([])
   })
 
   test('files write only the paths that exist', async () => {

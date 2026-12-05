@@ -15,7 +15,7 @@ export interface WriteDeps {
 export async function writeItem(item: Item, deps: WriteDeps): Promise<void> {
   const { port } = deps
   if (item.kind === 'image') {
-    if (!item.imagePath) return
+    if (!item.imagePath || !(deps.exists ?? existsSync)(item.imagePath)) return
     await port.write({ 'image/png': (deps.readFile ?? readFileSync)(item.imagePath) })
     return
   }

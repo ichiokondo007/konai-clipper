@@ -13,6 +13,8 @@ export interface WatcherDeps {
   now?: () => number
   /** Minimum gap between image byte re-fetches while the cheap key is unchanged */
   imageRecheckMs?: number
+  /** How long expectSelfWrite stays armed (default 2000) */
+  selfWriteTtlMs?: number
   log?: (msg: string, err: unknown) => void
 }
 
@@ -22,21 +24,26 @@ export class ClipboardWatcher {
   private key: string | null = null
   private imageHash: string | null = null
   private imageCheckedAt = 0
-  private selfWrite = false
+  private selfWrite: { until: number; hash?: string } | null = null
+  private failedKey: string | null = null
   private running = false
   private timer: ReturnType<typeof setInterval> | null = null
   private readonly now: () => number
   private readonly recheckMs: number
+  private readonly selfWriteTtlMs: number
   private readonly log: (msg: string, err: unknown) => void
 
   constructor(private readonly deps: WatcherDeps) {
     this.now = deps.now ?? Date.now
     this.recheckMs = deps.imageRecheckMs ?? 1500
+    this.selfWriteTtlMs = deps.selfWriteTtlMs ?? 2000
     this.log = deps.log ?? ((m, e) => console.error(m, e))
   }
 
-  expectSelfWrite(): void {
-    this.selfWrite = true
+  /** Call right before writing to the clipboard ourselves. The next change within `selfWriteTtlMs` is not recorded;
+   *  with `contentHash` only a change whose content has that hash is skipped, so an unchanged clipboard cannot swallow a later real copy. */
+  expectSelfWrite(contentHash?: string): void {
+    this.selfWrite = { until: this.now() + this.selfWriteTtlMs, hash: contentHash }
   }
 
   start(intervalMs = 400): void {
@@ -82,17 +89,36 @@ export class ClipboardWatcher {
     if (!hasImage) hash = null
     if (!changed) return
 
-    // remember the new state first so a failing read is not retried (and logged) every tick
-    this.key = key
-    this.imageHash = hash
-    if (baseline) return
-    if (this.deps.isPaused()) return
-    if (await isSecret(types, port)) return
-    if (this.selfWrite) {
-      this.selfWrite = false
-      return
+    const commit = (): void => {
+      this.key = key
+      this.imageHash = hash
+      this.failedKey = null
     }
-    const item = await this.deps.read(port)
+    if (baseline) return commit()
+    if (this.deps.isPaused() || (await isSecret(types, port))) return commit()
+    let self = this.selfWrite
+    if (self && this.now() > self.until) self = this.selfWrite = null
+    if (self && self.hash === undefined) {
+      this.selfWrite = null
+      return commit()
+    }
+    let item: NewItem | null
+    try {
+      item = await this.deps.read(port)
+    } catch (err) {
+      // retry once on the next tick (key stays uncommitted); give up and log after the second failure
+      if (this.failedKey !== key) {
+        this.failedKey = key
+        return
+      }
+      commit()
+      throw err
+    }
+    commit()
+    if (self) {
+      this.selfWrite = null
+      if (item?.contentHash === self.hash) return
+    }
     if (!item) return
     this.deps.repo.upsert(item)
     this.deps.onChange()
