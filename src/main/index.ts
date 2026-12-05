@@ -1,23 +1,118 @@
-import { app, BrowserWindow } from 'electron'
-import { join } from 'path'
+import { app, BrowserWindow, clipboard, ClipboardItem, nativeTheme } from 'electron'
+import { appendFileSync, mkdirSync } from 'node:fs'
+import type { Settings } from '@shared/types'
+import { needsX11Relaunch, parseArgs, X11_FLAG } from './args'
+import { setAutostart } from './autostart'
+import { ClipboardWatcher } from './clipboard/watcher'
+import { readFilePaths } from './clipboard/files'
+import { electronClipboardPort } from './clipboard/port'
+import { readSnapshot } from './clipboard/snapshot'
+import { writeItem } from './clipboard/writer'
+import { openDb } from './db/connection'
+import { nativeImageOps } from './images/native-ops'
+import { ImageStore } from './images/store'
+import { registerIpc } from './ipc'
+import { ItemRepository } from './items/repository'
+import { prune } from './items/retention'
+import { dataPaths } from './paths'
+import { registerClipProtocol, registerClipScheme } from './protocol'
+import { loadSettings, saveSettings } from './settings'
+import { createTray } from './tray'
+import { applyTheme, createMainWindow, hideWindow, resolveTheme, sendToWindow, showWindow, toggleWindow } from './window'
 
-function createWindow(): void {
-  const win = new BrowserWindow({
-    width: 720,
-    height: 520,
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true
-    }
-  })
-  if (process.env['ELECTRON_RENDERER_URL']) {
-    win.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  } else {
-    win.loadFile(join(__dirname, '../renderer/index.html'))
+// KONAI_DEBUG=<file>: append lifecycle events to that file (stdout is detached after the x11 relaunch)
+const debugFile = process.env['KONAI_DEBUG']
+const debug = (...a: unknown[]): void => {
+  if (debugFile) appendFileSync(debugFile, `${a.join(' ')}\n`)
+}
+const HOUR_MS = 3_600_000
+
+registerClipScheme() // must run before app ready
+
+function start(): void {
+  const paths = dataPaths(app.getPath('userData'))
+  mkdirSync(app.getPath('userData'), { recursive: true })
+  let settings = loadSettings(paths.settings)
+
+  const db = openDb(paths.db)
+  const repo = new ItemRepository(db)
+  const images = new ImageStore({ images: paths.images, thumbs: paths.thumbs }, nativeImageOps)
+  registerClipProtocol({ imagesDir: paths.images, thumbsDir: paths.thumbs, isKnownFilePath: (p) => repo.hasFilePath(p) })
+
+  const runRetention = (): void => {
+    const s = settings
+    images.remove([...repo.purgeDeleted(), ...prune(db, Date.now(), { maxItems: s.maxItems, maxDays: s.maxDays })])
   }
+  runRetention()
+  setInterval(runRetention, HOUR_MS)
+
+  const notifyChanged = (): void => sendToWindow('items:changed')
+  const port = electronClipboardPort(clipboard, ClipboardItem)
+  const watcher = new ClipboardWatcher({
+    port,
+    repo,
+    read: (p) => readSnapshot(p, { readFiles: (types) => readFilePaths(p, process.platform, { types }), images }),
+    onChange: () => {
+      debug('clipboard item recorded')
+      notifyChanged()
+    },
+    isPaused: () => settings.paused
+  })
+  watcher.start()
+
+  createMainWindow({ getTheme: () => resolveTheme(settings.theme, nativeTheme.shouldUseDarkColors) })
+  registerIpc({
+    repo,
+    watcher,
+    writeItem: (item) => writeItem(item, { port, platform: process.platform }),
+    hideWindow,
+    getSettings: () => settings,
+    notifyChanged
+  })
+
+  // Task 13 hooks the global shortcut / double-Shift here.
+  const onSettingsChanged = (_s: Settings, _prev: Settings): void => {}
+
+  const applyAutostart = (): void => {
+    if (app.isPackaged) setAutostart(settings.autostart) // dev runs would register the bare electron binary
+  }
+  const tray = createTray({
+    getSettings: () => settings,
+    update: (patch) => {
+      const prev = settings
+      settings = { ...settings, ...patch }
+      saveSettings(paths.settings, settings)
+      if (patch.theme !== undefined) applyTheme()
+      if (patch.autostart !== undefined) applyAutostart()
+      tray.refresh()
+      onSettingsChanged(settings, prev)
+    },
+    show: showWindow,
+    toggle: toggleWindow
+  })
+  applyAutostart()
+
+  app.on('second-instance', (_e, argv) => {
+    debug('second-instance argv', argv.slice(1).join(' '))
+    if (parseArgs(argv).toggle) {
+      toggleWindow()
+      debug('toggled, visible=' + (BrowserWindow.getAllWindows()[0]?.isVisible() ?? 'n/a'))
+    } else showWindow()
+  })
+  app.on('window-all-closed', () => {}) // tray-resident: never quit on last window
+  app.on('quit', () => watcher.stop())
+
+  if (!parseArgs(process.argv).hidden) showWindow()
+  debug('ready', paths.db)
 }
 
-app.whenReady().then(createWindow)
-app.on('window-all-closed', () => app.quit())
+if (!app.requestSingleInstanceLock()) {
+  // Another instance holds the lock; Electron forwards our argv (e.g. --toggle) to it. Never relaunch here.
+  app.quit()
+} else if (needsX11Relaunch(process.platform, process.env, process.argv)) {
+  app.releaseSingleInstanceLock()
+  app.relaunch({ args: [...process.argv.slice(1), X11_FLAG] })
+  app.exit(0)
+} else {
+  app.whenReady().then(start)
+}

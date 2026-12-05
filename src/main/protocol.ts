@@ -31,9 +31,13 @@ export function registerClipScheme(): void {
 
 /** app ready 後に呼ぶ。 */
 export function registerClipProtocol(deps: FileAccessDeps): void {
-  protocol.handle('clip-file', (request) => {
+  protocol.handle('clip-file', async (request) => {
     const p = parseFileUrl(request.url)
     if (!p || !isAllowedFilePath(p, deps)) return new Response('forbidden', { status: 403 })
-    return net.fetch(pathToFileURL(resolve(p)).toString())
+    try {
+      return await net.fetch(pathToFileURL(resolve(p)).toString())
+    } catch {
+      return new Response('not found', { status: 404 }) // file deleted since it was recorded
+    }
   })
 }
