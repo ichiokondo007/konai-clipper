@@ -18,6 +18,8 @@ const readStub = async (port: ClipboardPort): Promise<NewItem | null> => {
   return text === null ? null : { ...blank, kind: 'text', title: text, text, contentHash: 'text:' + text }
 }
 
+const fakeSig = (b: Buffer): string => 'sig:' + b.length + ':' + b[b.length - 20]
+
 function setup(data: Record<string, string | Buffer>, over: Partial<ConstructorParameters<typeof ClipboardWatcher>[0]> = {}) {
   const port = fakePort(data)
   const repo = new ItemRepository(openDb(':memory:'), (() => { let n = 1000; return () => n++ })())
@@ -25,7 +27,7 @@ function setup(data: Record<string, string | Buffer>, over: Partial<ConstructorP
   const clock = { t: 0 }
   const state = { paused: false }
   const watcher = new ClipboardWatcher({
-    port, repo, read: readStub, onChange, isPaused: () => state.paused, now: () => clock.t, log: () => {}, ...over
+    port, repo, read: readStub, imageSignature: fakeSig, onChange, isPaused: () => state.paused, now: () => clock.t, log: () => {}, ...over
   })
   const set = (d: Record<string, string | Buffer>) => {
     for (const k of Object.keys(data)) delete data[k]
@@ -105,6 +107,31 @@ describe('ClipboardWatcher', () => {
     s.clock.t += 100
     await s.watcher.tick()
     expect(s.all()).toHaveLength(0)
+    s.clock.t += 1500
+    await s.watcher.tick()
+    expect(s.all()).toHaveLength(1)
+    expect(s.onChange).toHaveBeenCalledTimes(1)
+  })
+
+  test('re-encoded bytes of the same pixels are not recorded again', async () => {
+    const same = (): string => 'same-pixels'
+    const s = setup({ 'image/png': makePng(4, 4) }, { imageSignature: same })
+    await s.watcher.tick() // baseline
+    s.set({ 'image/png': makePng(9, 9) }) // different bytes (and size), same signature
+    s.clock.t += 1500
+    await s.watcher.tick()
+    s.set({ 'image/png': makePng(7, 7) })
+    s.clock.t += 1500
+    await s.watcher.tick()
+    expect(s.all()).toHaveLength(0)
+    expect(s.onChange).not.toHaveBeenCalled()
+  })
+
+  test('a different signature with identical types is recorded', async () => {
+    let sig = 'a'
+    const s = setup({ 'image/png': makePng(4, 4) }, { imageSignature: () => sig })
+    await s.watcher.tick()
+    sig = 'b'
     s.clock.t += 1500
     await s.watcher.tick()
     expect(s.all()).toHaveLength(1)

@@ -11,6 +11,7 @@ import { writeItem } from './clipboard/writer'
 import { setupHotkey } from './hotkey'
 import { openDb } from './db/connection'
 import { nativeImageOps } from './images/native-ops'
+import { imageSignature } from './images/signature'
 import { ImageStore } from './images/store'
 import { registerIpc } from './ipc'
 import { ItemRepository } from './items/repository'
@@ -61,11 +62,12 @@ function start(): void {
   const watcher = new ClipboardWatcher({
     port,
     repo,
-    read: (p) => readSnapshot(p, { readFiles: (types) => readFilePaths(p, process.platform, { types }), images }),
+    read: (p) => readSnapshot(p, { readFiles: (types) => readFilePaths(p, process.platform, { types }), images, imageSignature }),
     onChange: () => {
       debug('clipboard item recorded')
       notifyChanged()
     },
+    imageSignature,
     isPaused: () => settings.paused
   })
   watcher.start()

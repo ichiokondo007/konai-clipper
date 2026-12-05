@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import type { NewItem, ItemRepository } from '../items/repository'
 import { isSecret } from './snapshot'
 import type { ClipboardPort } from './port'
@@ -8,6 +7,8 @@ export interface WatcherDeps {
   repo: ItemRepository
   /** Reads the current clipboard (already frozen to a single OS read) into an item */
   read: (port: ClipboardPort) => Promise<NewItem | null>
+  /** Pixel-based identity of a PNG (raw bytes can differ between reads of the same clipboard content) */
+  imageSignature: (png: Buffer) => string
   onChange: () => void
   isPaused: () => boolean
   now?: () => number
@@ -17,8 +18,6 @@ export interface WatcherDeps {
   selfWriteTtlMs?: number
   log?: (msg: string, err: unknown) => void
 }
-
-const sha = (b: Buffer): string => createHash('sha256').update(b).digest('hex')
 
 export class ClipboardWatcher {
   private key: string | null = null
@@ -82,7 +81,7 @@ export class ClipboardWatcher {
     let hash: string | null = this.imageHash
     if (hasImage && (changed || this.now() - this.imageCheckedAt >= this.recheckMs)) {
       const bytes = await port.getBytes('image/png')
-      hash = bytes ? sha(bytes) : null
+      hash = bytes ? this.deps.imageSignature(bytes) : null
       this.imageCheckedAt = this.now()
       if (!changed && hash !== this.imageHash) changed = true
     }

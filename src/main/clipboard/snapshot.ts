@@ -33,7 +33,7 @@ async function firstText(port: ClipboardPort, types: string[], wanted: string[])
 /** Reads the current clipboard into a NewItem. Priority: files, image, text. null when empty. */
 export async function readSnapshot(
   port: ClipboardPort,
-  deps: { readFiles: (types: string[]) => Promise<string[]>; images: ImageStore }
+  deps: { readFiles: (types: string[]) => Promise<string[]>; images: ImageStore; imageSignature: (png: Buffer) => string }
 ): Promise<NewItem | null> {
   const types = await port.types()
   const base = { text: null, html: null, rtf: null, lang: null, imagePath: null, thumbPath: null, width: null, height: null, filePaths: null }
@@ -48,7 +48,7 @@ export async function readSnapshot(
   if (types.includes('image/png')) {
     const png = await port.getBytes('image/png')
     if (png && png.length > 0) {
-      const contentHash = sha256(png)
+      const contentHash = deps.imageSignature(png)
       const saved = deps.images.savePng(png, contentHash)
       return { ...base, ...saved, kind: 'image', title: titleFor({ kind: 'image', ...saved }), contentHash }
     }
