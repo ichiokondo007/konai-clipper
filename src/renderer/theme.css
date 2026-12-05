@@ -1,0 +1,78 @@
+:root,
+:root[data-theme='dark'] {
+  --bg: #1b1c22;
+  --surface: #24262f;
+  --card: #22242d;
+  --border: #2f313c;
+  --text: #ececf1;
+  --muted: #8a8d9c;
+  --accent: #8b7cf6;
+  --tab-on: #3a3c4a;
+  --hl-keyword: #c4a7ff;
+  --hl-string: #8fd6a4;
+  --hl-number: #f0b27a;
+  --hl-comment: #6c6f7d;
+  --hl-title: #7cb7ff;
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  --bg: #f6f6f9;
+  --surface: #ebebf0;
+  --card: #ffffff;
+  --border: #dcdce4;
+  --text: #1d1e26;
+  --muted: #6a6d7c;
+  --accent: #6d5ce0;
+  --tab-on: #ffffff;
+  --hl-keyword: #7a4fd6;
+  --hl-string: #2a7d4b;
+  --hl-number: #b45f12;
+  --hl-comment: #9a9cab;
+  --hl-title: #1f5fbf;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-card: var(--card);
+  --color-border: var(--border);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-tab-on: var(--tab-on);
+  --font-sans: system-ui, 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic UI', sans-serif;
+  --font-mono: ui-monospace, 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font-sans);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.hljs-keyword,
+.hljs-built_in,
+.hljs-literal,
+.hljs-selector-tag { color: var(--hl-keyword); }
+.hljs-string,
+.hljs-regexp,
+.hljs-attr,
+.hljs-attribute { color: var(--hl-string); }
+.hljs-number,
+.hljs-symbol,
+.hljs-meta { color: var(--hl-number); }
+.hljs-comment,
+.hljs-quote { color: var(--hl-comment); }
+.hljs-title,
+.hljs-function,
+.hljs-type,
+.hljs-class { color: var(--hl-title); }
