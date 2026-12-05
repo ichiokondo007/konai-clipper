@@ -77,15 +77,16 @@ export async function writeFilePaths(
   paths: string[],
   platform: NodeJS.Platform,
   opts: { runPowerShell?: PowerShellRunner } = {}
-): Promise<void> {
-  if (paths.length === 0) return
+): Promise<boolean> {
+  if (paths.length === 0) return false
   if (platform === 'win32') {
     await (opts.runPowerShell ?? runPowerShell)(buildSetClipboardScript(paths))
-    return
+    return true
   }
   const urls = paths.map((p) => pathToFileURL(p).href)
   await port.write({
     [URI_LIST]: urls.join('\r\n') + '\r\n',
     [GNOME_FILES]: 'copy\n' + urls.join('\n')
   })
+  return true
 }

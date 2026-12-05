@@ -19,7 +19,7 @@ beforeEach(() => {
   items = [1, 2, 3, 4, 5].map(item)
   api = {
     search: vi.fn(async () => items),
-    copyItem: vi.fn(async () => {}),
+    copyItem: vi.fn(async () => ({ ok: true })),
     deleteItem: vi.fn(async (id: number) => {
       items = items.filter((i) => i.id !== id)
     }),
@@ -226,4 +226,19 @@ test('a newer delete replaces the toast and undo restores the latest id', async 
   fireEvent.click(screen.getByText('元に戻す'))
   expect(api.restoreItem).toHaveBeenCalledTimes(1)
   expect(api.restoreItem).toHaveBeenCalledWith(2)
+})
+
+test('a copy that wrote nothing shows the "source data not found" toast without undo', async () => {
+  api.copyItem.mockResolvedValueOnce({ ok: false })
+  const search = await setup()
+  fireEvent.keyDown(search, { key: 'Enter' })
+  expect(await screen.findByText('元のデータが見つかりません')).toBeTruthy()
+  expect(screen.queryByText('元に戻す')).toBeNull()
+})
+
+test('a successful copy shows no toast', async () => {
+  const search = await setup()
+  fireEvent.keyDown(search, { key: 'Enter' })
+  await waitFor(() => expect(api.copyItem).toHaveBeenCalled())
+  expect(screen.queryByRole('status')).toBeNull()
 })

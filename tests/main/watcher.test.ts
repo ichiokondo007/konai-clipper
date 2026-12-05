@@ -307,7 +307,7 @@ describe('writeItem', () => {
 
   test('text with html and rtf writes all three', async () => {
     const port = fakePort({})
-    await writeItem({ ...base, text: 'x', html: '<b>x</b>', rtf: '{\\rtf1 x}' }, { port, platform: 'linux' })
+    await expect(writeItem({ ...base, text: 'x', html: '<b>x</b>', rtf: '{\\rtf1 x}' }, { port, platform: 'linux' })).resolves.toBe(true)
     expect(port.writes).toEqual([{ 'text/plain': 'x', 'text/html': '<b>x</b>', 'text/rtf': '{\\rtf1 x}' }])
   })
 
@@ -315,6 +315,12 @@ describe('writeItem', () => {
     const port = fakePort({})
     await writeItem({ ...base, text: 'x' }, { port, platform: 'linux' })
     expect(port.writes).toEqual([{ 'text/plain': 'x' }])
+  })
+
+  test('text item without text writes nothing and returns false', async () => {
+    const port = fakePort({})
+    await expect(writeItem({ ...base, text: null }, { port, platform: 'linux' })).resolves.toBe(false)
+    expect(port.writes).toEqual([])
   })
 
   test('image reads imagePath and writes image/png', async () => {
@@ -328,7 +334,9 @@ describe('writeItem', () => {
 
   test('image with a missing imagePath writes nothing', async () => {
     const port = fakePort({})
-    await writeItem({ ...base, kind: 'image', imagePath: '/img/gone.png' }, { port, platform: 'linux', exists: () => false })
+    await expect(
+      writeItem({ ...base, kind: 'image', imagePath: '/img/gone.png' }, { port, platform: 'linux', exists: () => false })
+    ).resolves.toBe(false)
     expect(port.writes).toEqual([])
   })
 
@@ -344,7 +352,9 @@ describe('writeItem', () => {
 
   test('all files missing writes nothing', async () => {
     const port = fakePort({})
-    await writeItem({ ...base, kind: 'file', filePaths: ['/a/gone.txt'] }, { port, platform: 'linux', exists: () => false })
+    await expect(
+      writeItem({ ...base, kind: 'file', filePaths: ['/a/gone.txt'] }, { port, platform: 'linux', exists: () => false })
+    ).resolves.toBe(false)
     expect(port.writes).toEqual([])
   })
 })

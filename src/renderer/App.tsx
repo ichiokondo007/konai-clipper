@@ -19,6 +19,7 @@ export default function App(): React.JSX.Element {
   const [, setTick] = useState(0)
   const [deletedId, setDeletedId] = useState<number | null>(null)
   const [previewId, setPreviewId] = useState<number | null>(null)
+  const [notice, setNotice] = useState<number | null>(null) // お知らせトースト（値が変わるとタイマーを引き直す）
   const { items, reload } = useItems(query, tab)
   const columns = useColumns()
   const searchRef = useRef<HTMLInputElement>(null)
@@ -62,6 +63,7 @@ export default function App(): React.JSX.Element {
   useEffect(() => setSelectedIndex((i) => Math.min(i, Math.max(items.length - 1, 0))), [items])
 
   const expireToast = useCallback(() => setDeletedId(null), [])
+  const expireNotice = useCallback(() => setNotice(null), [])
 
   const undoDelete = (): void => {
     if (deletedId === null) return
@@ -75,7 +77,13 @@ export default function App(): React.JSX.Element {
 
   const copyAt = (i: number): void => {
     const item = items[i]
-    if (item) window.clipper.copyItem(item.id).catch((err) => console.error('copy failed', err))
+    if (!item) return
+    window.clipper
+      .copyItem(item.id)
+      .then((res) => {
+        if (!res.ok) setNotice((n) => (n ?? 0) + 1)
+      })
+      .catch((err) => console.error('copy failed', err))
   }
   const previewItem = items.find((i) => i.id === previewId)
   const step = (delta: -1 | 1): void => {
@@ -144,6 +152,7 @@ export default function App(): React.JSX.Element {
           onNext={() => step(1)}
         />
       )}
+      {notice !== null && <Toast id={notice} message="元のデータが見つかりません" stacked onExpire={expireNotice} />}
       {deletedId !== null && <Toast id={deletedId} onUndo={undoDelete} onExpire={expireToast} />}
     </div>
   )

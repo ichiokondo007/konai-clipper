@@ -16,7 +16,10 @@ function setup(found: Item | null = item) {
     restore: vi.fn()
   }
   const watcher = { expectSelfWrite: vi.fn((h?: string) => void calls.push(`expect:${h}`)) }
-  const writeItem = vi.fn(async (i: Item) => void calls.push(`write:${i.id}`))
+  const writeItem = vi.fn(async (i: Item) => {
+    calls.push(`write:${i.id}`)
+    return true
+  })
   const hideWindow = vi.fn(() => void calls.push('hide'))
   const notifyChanged = vi.fn(() => void calls.push('changed'))
   const getSettings = vi.fn()
@@ -27,12 +30,12 @@ function setup(found: Item | null = item) {
 describe('ipc handlers', () => {
   test('copy: expectSelfWrite(hash) -> write -> markUsed -> hide -> changed', async () => {
     const { h, calls } = setup()
-    await h.copy(7)
+    await expect(h.copy(7)).resolves.toEqual({ ok: true })
     expect(calls).toEqual(['expect:hash7', 'write:7', 'markUsed:7', 'hide', 'changed'])
   })
   test('copy of unknown id is a no-op', async () => {
     const { h, calls, writeItem } = setup(null)
-    await h.copy(99)
+    await expect(h.copy(99)).resolves.toEqual({ ok: false })
     expect(calls).toEqual([])
     expect(writeItem).not.toHaveBeenCalled()
   })
@@ -41,6 +44,15 @@ describe('ipc handlers', () => {
     writeItem.mockRejectedValueOnce(new Error('boom'))
     await expect(h.copy(7)).rejects.toThrow('boom')
     expect(calls).toEqual(['expect:hash7'])
+  })
+  test('copy that wrote nothing: no markUsed, no hide, no notify, ok=false', async () => {
+    const { h, calls, writeItem } = setup()
+    writeItem.mockImplementationOnce(async (i: Item) => {
+      calls.push(`write:${i.id}`)
+      return false
+    })
+    await expect(h.copy(7)).resolves.toEqual({ ok: false })
+    expect(calls).toEqual(['expect:hash7', 'write:7'])
   })
   test('delete / restore / search delegate to repo', () => {
     const { h, repo } = setup()

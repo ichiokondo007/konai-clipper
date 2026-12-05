@@ -1,12 +1,13 @@
 import { ipcMain } from 'electron'
-import type { Item, SearchQuery, Settings } from '@shared/types'
+import type { CopyResult, Item, SearchQuery, Settings } from '@shared/types'
 import type { ClipboardWatcher } from './clipboard/watcher'
 import type { ItemRepository } from './items/repository'
 
 export interface IpcDeps {
   repo: Pick<ItemRepository, 'search' | 'get' | 'markUsed' | 'softDelete' | 'restore'>
   watcher: Pick<ClipboardWatcher, 'expectSelfWrite'>
-  writeItem: (item: Item) => Promise<void>
+  /** true if something was written to the clipboard */
+  writeItem: (item: Item) => Promise<boolean>
   hideWindow: () => void
   getSettings: () => Settings
   /** renderer へ `items:changed` を送る */
@@ -17,14 +18,15 @@ export function createHandlers(deps: IpcDeps) {
   const { repo, watcher } = deps
   return {
     search: (q: SearchQuery): Item[] => repo.search(q),
-    async copy(id: number): Promise<void> {
+    async copy(id: number): Promise<CopyResult> {
       const item = repo.get(id)
-      if (!item) return
+      if (!item) return { ok: false }
       watcher.expectSelfWrite(item.contentHash)
-      await deps.writeItem(item)
+      if (!(await deps.writeItem(item))) return { ok: false } // nothing written: keep the window open and the order unchanged
       repo.markUsed(id)
       deps.hideWindow()
       deps.notifyChanged()
+      return { ok: true }
     },
     delete: (id: number): void => repo.softDelete(id),
     restore: (id: number): void => repo.restore(id),

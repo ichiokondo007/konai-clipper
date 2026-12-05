@@ -34,9 +34,12 @@ export interface Settings {
   autostart: boolean                   // 既定 true
 }
 
+/** ok=false: 何も書き込めなかった（元ファイルが無い等）。ウィンドウは閉じず、並び順も変えない */
+export interface CopyResult { ok: boolean }
+
 export interface ClipperApi {
   search(q: SearchQuery): Promise<Item[]>
-  copyItem(id: number): Promise<void>          // コピー → 先頭へ → ウィンドウを閉じる
+  copyItem(id: number): Promise<CopyResult>         // コピー → 先頭へ → ウィンドウを閉じる
   deleteItem(id: number): Promise<void>        // 論理削除
   restoreItem(id: number): Promise<void>       // 削除の取り消し
   hideWindow(): Promise<void>
