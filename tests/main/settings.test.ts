@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_SETTINGS, loadSettings, saveSettings } from '../../src/main/settings'
@@ -55,5 +55,12 @@ describe('settings', () => {
     const s = { ...DEFAULT_SETTINGS, theme: 'light' as const, paused: true, maxItems: 5 }
     saveSettings(f, s)
     expect(loadSettings(f)).toEqual(s)
+  })
+
+  test('saveSettings overwrites atomically: no .tmp file is left behind and the old file is replaced whole', () => {
+    const f = withJson({ theme: 'dark' })
+    saveSettings(f, { ...DEFAULT_SETTINGS, theme: 'light' })
+    expect(existsSync(`${f}.tmp`)).toBe(false)
+    expect(JSON.parse(readFileSync(f, 'utf8')).theme).toBe('light')
   })
 })

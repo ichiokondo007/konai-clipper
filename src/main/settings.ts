@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { Settings } from '@shared/types'
 
@@ -44,5 +44,7 @@ export function loadSettings(file: string): Settings {
 
 export function saveSettings(file: string, s: Settings): void {
   mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, JSON.stringify(s, null, 2), 'utf8')
+  const tmp = `${file}.tmp`
+  writeFileSync(tmp, JSON.stringify(s, null, 2), 'utf8') // 書き込み途中のクラッシュで settings.json を壊さない
+  renameSync(tmp, file)
 }

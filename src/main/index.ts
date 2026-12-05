@@ -2,6 +2,7 @@ import { app, BrowserWindow, clipboard, ClipboardItem, nativeTheme } from 'elect
 import { appendFileSync, mkdirSync } from 'node:fs'
 import type { Settings } from '@shared/types'
 import { needsX11Relaunch, parseArgs, relaunchSpec } from './args'
+import { createLaunchQueue } from './secondInstance'
 import { setAutostart } from './autostart'
 import { ClipboardWatcher } from './clipboard/watcher'
 import { readFilePaths } from './clipboard/files'
@@ -35,6 +36,7 @@ const debug = (...a: unknown[]): void => {
 const HOUR_MS = 3_600_000
 
 registerClipScheme() // must run before app ready
+const launches = createLaunchQueue<string[]>()
 
 function start(): void {
   const paths = dataPaths(app.getPath('userData'))
@@ -108,7 +110,7 @@ function start(): void {
   })
   applyAutostart()
 
-  app.on('second-instance', (_e, argv) => {
+  launches.attach((argv) => {
     debug('second-instance argv', argv.slice(1).join(' '))
     if (parseArgs(argv).toggle) {
       toggleWindow()
@@ -146,5 +148,7 @@ if (!app.requestSingleInstanceLock()) {
   app.relaunch(spec)
   app.exit(0)
 } else {
+  // Registered before ready so a launch forwarded while we are still starting is queued, not lost.
+  app.on('second-instance', (_e, argv) => launches.push(argv))
   app.whenReady().then(start)
 }
