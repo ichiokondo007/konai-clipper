@@ -572,7 +572,7 @@ test('image preview uses the original image, not the thumbnail', ...)  // img sr
 - `app.requestSingleInstanceLock()`。2 つ目の起動は `second-instance` で既存側に `--toggle` を伝えて終了（`--toggle` 無しの 2 つ目起動は `showWindow`）
 - 起動時: DB を開く → `purgeDeleted` と `prune` を実行して返ったパスの画像を消す → 監視開始 → 以後 1 時間ごとに `prune`。`--hidden` ならウィンドウを出さない
 - ウィンドウ: 枠なし、幅 1000×高さ 640 目安、マウスカーソルのあるディスプレイの中央、常に手前、タスクバーに出さない、フォーカスを失ったら隠す、閉じるボタンでは終了せず隠す。表示のたびに `onShown` を送る
-- トレイ: 「開く」「記録を一時停止」（チェック）「テーマ ▸ OS に従う／ダーク／ライト」「呼び出しキー ▸ Shift 2回／Ctrl+Shift+V」「ログイン時に起動」（チェック）「終了」。変更は `saveSettings` で保存
+- トレイ: アイコンは Linux が `resources/tray.png`（HiDPI は `tray@2x.png` を自動で使う）、Windows が `resources/tray.ico`。ウィンドウのアイコンは `resources/icon.png`。メニューは 「開く」「記録を一時停止」（チェック）「テーマ ▸ OS に従う／ダーク／ライト」「呼び出しキー ▸ Shift 2回／Ctrl+Shift+V」「ログイン時に起動」（チェック）「終了」。変更は `saveSettings` で保存
 - テーマ: `nativeTheme.shouldUseDarkColors` と設定から 'dark' | 'light' を決めて `theme:changed` を送る。OS 側の変更（`nativeTheme` の `updated`）にも追従
 - 設定画面は第1段階では作らない。件数・日数は `settings.json` を直接編集（README に記載）
 
@@ -629,13 +629,13 @@ test('triple tap triggers once', ...)
 ### Task 14: パッケージ（AppImage / Windows）・README・LICENSE・通し確認
 
 **Files:**
-- Create: `electron-builder.yml`, `LICENSE`, `README.md`, `build/icon.png`（512×512、シンプルなクリップボードの図案）
+- Create: `electron-builder.yml`, `LICENSE`, `README.md`（アイコンは用意済み：`build/icon.png`・`build/icon.ico`・`build/icons/`・`resources/icon.png`・`resources/tray*.png`・`resources/tray.ico`・`src/renderer/public/favicon.*`。作り直しは `scripts/generate-icons.sh`）
 - Modify: `package.json`
 
 **Interfaces:**
 - Consumes: すべて
 
-`electron-builder.yml`: `appId: io.github.konai-clipper`（公開時に見直し）、`productName: konai-clipper`、`asarUnpack` に `better-sqlite3` と `uiohook-napi` のネイティブ部分、`linux.target: AppImage`、`linux.category: Utility`、`linux.desktop` に `Name` / `Comment` / `StartupWMClass`（Gear Lever の取り込みに必要）、`win.target: nsis`。
+`electron-builder.yml`: `appId: io.github.konai-clipper`（公開時に見直し）、`productName: konai-clipper`、`asarUnpack` に `better-sqlite3` と `uiohook-napi` のネイティブ部分、`linux.target: AppImage`、`linux.icon: build/icons`、`win.icon: build/icon.ico`、`linux.category: Utility`、`linux.desktop` に `Name` / `Comment` / `StartupWMClass`（Gear Lever の取り込みに必要）、`win.target: nsis`。
 `LICENSE`: MIT（著作者名は `git config user.name` の値）。
 `README.md`（日本語）: 何ができるか、Linux のビルドと Gear Lever での取り込み、Windows のビルド（**WSL の中ではなく Windows 側の Node で**。Node LTS と Visual Studio Build Tools「C++ によるデスクトップ開発」が必要）、Wayland での呼び出し設定（GNOME の「設定 → キーボード → カスタムショートカット」に `<AppImage のパス> --toggle`）、GNOME Wayland での取得の制約（Task 2 の結果）、キー操作一覧、`settings.json` の場所と項目、パスワードマネージャーの印への対応状況（Linux は記録されうるので `Delete` で消す）。
 
