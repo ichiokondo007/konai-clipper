@@ -1,0 +1,186 @@
+import { describe, expect, test, vi } from 'vitest'
+import { openDb } from '../../src/main/db/connection'
+import { ItemRepository, type NewItem } from '../../src/main/items/repository'
+import { ClipboardWatcher } from '../../src/main/clipboard/watcher'
+import { writeItem } from '../../src/main/clipboard/writer'
+import { fakePort, makePng } from '../helpers/fake-port'
+import type { ClipboardPort } from '../../src/main/clipboard/port'
+import type { Item } from '@shared/types'
+
+const blank = { html: null, rtf: null, lang: null, imagePath: null, thumbPath: null, width: null, height: null, filePaths: null }
+const readStub = async (port: ClipboardPort): Promise<NewItem | null> => {
+  const types = await port.types()
+  if (types.includes('image/png')) {
+    const png = (await port.getBytes('image/png'))!
+    return { ...blank, kind: 'image', title: 'img', text: null, contentHash: 'img:' + png.length + png[png.length - 20] }
+  }
+  const text = await port.getText('text/plain')
+  return text === null ? null : { ...blank, kind: 'text', title: text, text, contentHash: 'text:' + text }
+}
+
+function setup(data: Record<string, string | Buffer>, over: Partial<ConstructorParameters<typeof ClipboardWatcher>[0]> = {}) {
+  const port = fakePort(data)
+  const repo = new ItemRepository(openDb(':memory:'), (() => { let n = 1000; return () => n++ })())
+  const onChange = vi.fn()
+  const clock = { t: 0 }
+  const state = { paused: false }
+  const watcher = new ClipboardWatcher({
+    port, repo, read: readStub, onChange, isPaused: () => state.paused, now: () => clock.t, log: () => {}, ...over
+  })
+  const set = (d: Record<string, string | Buffer>) => {
+    for (const k of Object.keys(data)) delete data[k]
+    Object.assign(data, d)
+  }
+  const all = () => repo.search({ text: '', tab: 'history', limit: 50 })
+  return { port, repo, onChange, clock, state, watcher, set, all }
+}
+
+describe('ClipboardWatcher', () => {
+  test('first tick only records baseline', async () => {
+    const s = setup({ 'text/plain': 'hello' })
+    await s.watcher.tick()
+    expect(s.all()).toHaveLength(0)
+    expect(s.onChange).not.toHaveBeenCalled()
+  })
+
+  test('new text is recorded once and onChange fires', async () => {
+    const s = setup({ 'text/plain': 'a' })
+    await s.watcher.tick()
+    s.set({ 'text/plain': 'b' })
+    await s.watcher.tick()
+    await s.watcher.tick()
+    expect(s.all().map((i) => i.text)).toEqual(['b'])
+    expect(s.onChange).toHaveBeenCalledTimes(1)
+  })
+
+  test('same content copied again bumps instead of inserting', async () => {
+    const s = setup({ 'text/plain': 'a' })
+    await s.watcher.tick()
+    s.set({ 'text/plain': 'b' }); await s.watcher.tick()
+    s.set({ 'text/plain': 'c' }); await s.watcher.tick()
+    s.set({ 'text/plain': 'b' }); await s.watcher.tick()
+    const items = s.all()
+    expect(items.map((i) => i.text)).toEqual(['b', 'c'])
+    expect(items).toHaveLength(2)
+    expect(s.onChange).toHaveBeenCalledTimes(3)
+  })
+
+  test('change right after expectSelfWrite is not recorded', async () => {
+    const s = setup({ 'text/plain': 'a' })
+    await s.watcher.tick()
+    s.watcher.expectSelfWrite()
+    s.set({ 'text/plain': 'mine' }); await s.watcher.tick()
+    s.set({ 'text/plain': 'other' }); await s.watcher.tick()
+    expect(s.all().map((i) => i.text)).toEqual(['other'])
+  })
+
+  test('paused and secret contents are not recorded', async () => {
+    const s = setup({ 'text/plain': 'a' })
+    await s.watcher.tick()
+    s.state.paused = true
+    s.set({ 'text/plain': 'while paused' }); await s.watcher.tick()
+    s.state.paused = false
+    s.set({ 'text/plain': 'pw', 'raw:ExcludeClipboardContentFromMonitorProcessing': '1' }); await s.watcher.tick()
+    expect(s.all()).toHaveLength(0)
+    s.set({ 'text/plain': 'ok' }); await s.watcher.tick()
+    expect(s.all().map((i) => i.text)).toEqual(['ok'])
+  })
+
+  test('same image held for many ticks fetches image bytes at most once per imageRecheckMs', async () => {
+    const s = setup({ 'image/png': makePng(4, 4) })
+    await s.watcher.tick() // baseline
+    s.port.calls.length = 0
+    for (let i = 0; i < 10; i++) {
+      s.clock.t += 100
+      await s.watcher.tick()
+    }
+    expect(s.port.calls.filter((c) => c === 'getBytes:image/png').length).toBeLessThanOrEqual(1)
+    expect(s.all()).toHaveLength(0)
+  })
+
+  test('a different image with identical types is recorded after imageRecheckMs', async () => {
+    const s = setup({ 'image/png': makePng(4, 4) })
+    await s.watcher.tick()
+    s.set({ 'image/png': makePng(5, 5) })
+    s.clock.t += 100
+    await s.watcher.tick()
+    expect(s.all()).toHaveLength(0)
+    s.clock.t += 1500
+    await s.watcher.tick()
+    expect(s.all()).toHaveLength(1)
+    expect(s.onChange).toHaveBeenCalledTimes(1)
+  })
+
+  test('a failing read is logged, records nothing, and polling continues', async () => {
+    const log = vi.fn()
+    let fail = true
+    const s = setup({ 'text/plain': 'a' }, {
+      log,
+      read: async (p) => {
+        if (fail) throw new Error('not a PNG')
+        return readStub(p)
+      }
+    })
+    await s.watcher.tick()
+    s.set({ 'text/plain': 'b' })
+    await expect(s.watcher.tick()).resolves.toBeUndefined()
+    expect(log).toHaveBeenCalledTimes(1)
+    expect(s.all()).toHaveLength(0)
+    fail = false
+    s.set({ 'text/plain': 'c' }); await s.watcher.tick()
+    expect(s.all().map((i) => i.text)).toEqual(['c'])
+  })
+
+  test('uses one frozen read per tick when the port supports freeze', async () => {
+    const inner = fakePort({ 'text/plain': 'a' })
+    const freeze = vi.fn(async () => inner)
+    const s = setup({}, { port: { ...inner, freeze } })
+    await s.watcher.tick()
+    expect(freeze).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('writeItem', () => {
+  const base: Item = {
+    id: 1, kind: 'text', title: 't', text: null, html: null, rtf: null, lang: null, imagePath: null, thumbPath: null,
+    width: null, height: null, filePaths: null, filesMissing: false, contentHash: 'h', createdAt: 0, lastUsedAt: 0,
+    isSnippet: false, isPinned: false
+  }
+
+  test('text with html and rtf writes all three', async () => {
+    const port = fakePort({})
+    await writeItem({ ...base, text: 'x', html: '<b>x</b>', rtf: '{\\rtf1 x}' }, { port, platform: 'linux' })
+    expect(port.writes).toEqual([{ 'text/plain': 'x', 'text/html': '<b>x</b>', 'text/rtf': '{\\rtf1 x}' }])
+  })
+
+  test('plain text writes only text/plain', async () => {
+    const port = fakePort({})
+    await writeItem({ ...base, text: 'x' }, { port, platform: 'linux' })
+    expect(port.writes).toEqual([{ 'text/plain': 'x' }])
+  })
+
+  test('image reads imagePath and writes image/png', async () => {
+    const port = fakePort({})
+    const png = makePng(2, 2)
+    const readFile = vi.fn(() => png)
+    await writeItem({ ...base, kind: 'image', imagePath: '/img/a.png' }, { port, platform: 'linux', readFile })
+    expect(readFile).toHaveBeenCalledWith('/img/a.png')
+    expect(port.writes).toEqual([{ 'image/png': png }])
+  })
+
+  test('files write only the paths that exist', async () => {
+    const port = fakePort({})
+    await writeItem({ ...base, kind: 'file', filePaths: ['/a/ok.txt', '/a/gone.txt'], filesMissing: true }, {
+      port, platform: 'linux', exists: (p) => p === '/a/ok.txt'
+    })
+    expect(port.writes).toHaveLength(1)
+    expect(port.writes[0]['text/uri-list']).toBe('file:///a/ok.txt\r\n')
+    expect(port.writes[0]['raw:x-special/gnome-copied-files']).toBe('copy\nfile:///a/ok.txt')
+  })
+
+  test('all files missing writes nothing', async () => {
+    const port = fakePort({})
+    await writeItem({ ...base, kind: 'file', filePaths: ['/a/gone.txt'] }, { port, platform: 'linux', exists: () => false })
+    expect(port.writes).toEqual([])
+  })
+})

@@ -14,7 +14,7 @@ export const runPowerShell: PowerShellRunner = (script) =>
     execFile(
       'powershell',
       ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding = [Text.Encoding]::UTF8; ${script}`],
-      { encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
+      { encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: 5000 },
       (err, stdout) => (err ? reject(err) : resolve(stdout))
     )
   })

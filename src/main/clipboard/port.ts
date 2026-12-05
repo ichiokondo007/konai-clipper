@@ -8,6 +8,9 @@ export interface ClipboardPort {
   getBytes(type: string): Promise<Buffer | null>
   /** Write one item atomically. Keys use the same naming as types(). */
   write(entries: Record<string, string | Buffer>): Promise<void>
+  /** Capture one read of the clipboard and serve types/getText/getBytes from it (write still goes to the real clipboard).
+   *  Lets a poller read the OS clipboard once per tick instead of once per call. */
+  freeze?(): Promise<ClipboardPort>
 }
 
 const RAW_PREFIX = 'raw:'
@@ -31,38 +34,45 @@ export function toElectronType(type: string): string {
 }
 
 export function electronClipboardPort(cb: Electron.Clipboard, ClipboardItemCtor: typeof Electron.ClipboardItem): ClipboardPort {
-  const find = async (type: string): Promise<Blob | null> => {
-    const wanted = toElectronType(type)
-    for (const item of await cb.read()) {
-      if (item.types.includes(wanted)) return (await item.getType(wanted)) as Blob
+  const build = (readItems: () => Promise<Electron.ClipboardItem[]>): ClipboardPort => {
+    const find = async (type: string): Promise<Blob | null> => {
+      const wanted = toElectronType(type)
+      for (const item of await readItems()) {
+        if (item.types.includes(wanted)) return (await item.getType(wanted)) as Blob
+      }
+      return null
     }
-    return null
-  }
-  return {
-    async types() {
-      const out = new Set<string>()
-      for (const item of await cb.read()) {
-        for (const t of item.types) {
-          const n = fromElectronType(t)
-          if (n !== null) out.add(n)
+    return {
+      async types() {
+        const out = new Set<string>()
+        for (const item of await readItems()) {
+          for (const t of item.types) {
+            const n = fromElectronType(t)
+            if (n !== null) out.add(n)
+          }
         }
+        return [...out]
+      },
+      async getText(type) {
+        return (await find(type))?.text() ?? null
+      },
+      async getBytes(type) {
+        const blob = await find(type)
+        return blob ? Buffer.from(await blob.arrayBuffer()) : null
+      },
+      async write(entries) {
+        const data: Record<string, string | Blob> = {}
+        for (const [type, value] of Object.entries(entries)) {
+          const key = toElectronType(type)
+          data[key] = typeof value === 'string' ? value : new Blob([new Uint8Array(value)], { type: key })
+        }
+        await cb.write([new ClipboardItemCtor(data)])
+      },
+      async freeze() {
+        const items = await readItems()
+        return build(async () => items)
       }
-      return [...out]
-    },
-    async getText(type) {
-      return (await find(type))?.text() ?? null
-    },
-    async getBytes(type) {
-      const blob = await find(type)
-      return blob ? Buffer.from(await blob.arrayBuffer()) : null
-    },
-    async write(entries) {
-      const data: Record<string, string | Blob> = {}
-      for (const [type, value] of Object.entries(entries)) {
-        const key = toElectronType(type)
-        data[key] = typeof value === 'string' ? value : new Blob([new Uint8Array(value)], { type: key })
-      }
-      await cb.write([new ClipboardItemCtor(data)])
     }
   }
+  return build(() => cb.read())
 }
