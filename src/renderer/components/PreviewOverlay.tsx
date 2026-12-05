@@ -82,11 +82,21 @@ function Content({ item }: { item: Item }): React.JSX.Element {
   }
 }
 
+/** 案内文の一部。クリックでも操作できるが、フォーカスは奪わない（Space を効かせ続けるため）。 */
+function Hint({ onClick, children }: { onClick: () => void; children: React.ReactNode }): React.JSX.Element {
+  return (
+    <span onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="cursor-default hover:text-text">
+      {children}
+    </span>
+  )
+}
+
 /** Quick Look 風のプレビュー。キー操作は useKeyboard が受け持つ（ここはクリックのみ）。 */
 export function PreviewOverlay({ item, onClose, onCopy, onPrev, onNext }: PreviewOverlayProps): React.JSX.Element {
   return (
     <div
       role="dialog"
+      aria-modal="true"
       aria-label="プレビュー"
       data-testid="preview-backdrop"
       onClick={onClose}
@@ -105,11 +115,13 @@ export function PreviewOverlay({ item, onClose, onCopy, onPrev, onNext }: Previe
         </div>
         <div className="flex items-center justify-between gap-3 border-t border-border px-4 py-2 text-[11px] text-muted">
           <span data-testid="preview-meta">{metaLine(item)}</span>
-          <span className="flex items-center gap-2">
-            <button type="button" tabIndex={-1} onClick={onPrev} className="hover:text-text">←</button>
-            <button type="button" tabIndex={-1} onClick={onNext} className="hover:text-text">→</button>
-            <button type="button" tabIndex={-1} onClick={onCopy} className="hover:text-text">コピー</button>
-            <span>←→ 前後 · Enter コピー · Esc 閉じる</span>
+          <span className="flex items-center">
+            <Hint onClick={onPrev}>←</Hint>
+            <Hint onClick={onNext}>→ 前後</Hint>
+            <span>&nbsp;·&nbsp;</span>
+            <Hint onClick={onCopy}>Enter コピー</Hint>
+            <span>&nbsp;·&nbsp;</span>
+            <Hint onClick={onClose}>Esc 閉じる</Hint>
           </span>
         </div>
       </div>

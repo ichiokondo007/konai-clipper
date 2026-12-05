@@ -18,7 +18,7 @@ export default function App(): React.JSX.Element {
   const [selectedIndex, setSelectedIndex] = useState(0)
   const [, setTick] = useState(0)
   const [deletedId, setDeletedId] = useState<number | null>(null)
-  const [previewing, setPreviewing] = useState(false)
+  const [previewId, setPreviewId] = useState<number | null>(null)
   const { items, reload } = useItems(query, tab)
   const columns = useColumns()
   const searchRef = useRef<HTMLInputElement>(null)
@@ -36,7 +36,7 @@ export default function App(): React.JSX.Element {
       window.clipper.onShown(() => {
         setQuery('')
         setSelectedIndex(0)
-        setPreviewing(false)
+        setPreviewId(null)
         searchRef.current?.focus()
         setTick((n) => n + 1) // 「5分前」などの相対時刻を再計算させる
       }),
@@ -45,11 +45,21 @@ export default function App(): React.JSX.Element {
 
   useEffect(() => {
     setSelectedIndex(0)
-    setPreviewing(false)
+    setPreviewId(null)
   }, [query, tab])
+  // 表示中の項目は id で固定する。一覧が再読込されても入れ替わらず、消えたら閉じる。
   useEffect(() => {
-    if (items.length === 0) setPreviewing(false)
-  }, [items])
+    if (previewId === null) return
+    const idx = items.findIndex((i) => i.id === previewId)
+    if (idx < 0) setPreviewId(null)
+    else setSelectedIndex(idx)
+  }, [items, previewId])
+  // 閉じたらグリッドへフォーカスを戻す（オーバーレイ内クリックで失われても Space が効くように）
+  const wasPreviewing = useRef(false)
+  useEffect(() => {
+    if (wasPreviewing.current && previewId === null) gridRef.current?.focus()
+    wasPreviewing.current = previewId !== null
+  }, [previewId])
   useEffect(() => setSelectedIndex((i) => Math.min(i, Math.max(items.length - 1, 0))), [items])
 
   const expireToast = useCallback(() => setDeletedId(null), [])
@@ -68,8 +78,12 @@ export default function App(): React.JSX.Element {
     const item = items[i]
     if (item) window.clipper.copyItem(item.id).catch((err) => console.error('copy failed', err))
   }
-  const previewItem = previewing ? items[selectedIndex] : undefined
-  const step = (delta: -1 | 1): void => setSelectedIndex((i) => Math.min(Math.max(i + delta, 0), items.length - 1))
+  const previewItem = items.find((i) => i.id === previewId)
+  const step = (delta: -1 | 1): void => {
+    const cur = items.findIndex((i) => i.id === previewId)
+    const next = items[Math.min(Math.max(cur + delta, 0), items.length - 1)]
+    if (cur >= 0 && next) setPreviewId(next.id)
+  }
 
   useKeyboard({
     previewOpen: previewItem !== undefined,
@@ -77,8 +91,8 @@ export default function App(): React.JSX.Element {
       const el = document.activeElement
       return items.length > 0 && (el === null || el === document.body || el === gridRef.current)
     },
-    togglePreview: () => setPreviewing(true),
-    closePreview: () => setPreviewing(false),
+    togglePreview: () => setPreviewId(items[selectedIndex]?.id ?? null),
+    closePreview: () => setPreviewId(null),
     stepPreview: step,
     itemCount: items.length,
     columns,
@@ -125,8 +139,8 @@ export default function App(): React.JSX.Element {
       {previewItem && (
         <PreviewOverlay
           item={previewItem}
-          onClose={() => setPreviewing(false)}
-          onCopy={() => copyAt(selectedIndex)}
+          onClose={() => setPreviewId(null)}
+          onCopy={() => copyAt(items.indexOf(previewItem))}
           onPrev={() => step(-1)}
           onNext={() => step(1)}
         />

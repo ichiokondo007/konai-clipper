@@ -138,3 +138,57 @@ test('code preview shows the full text, highlighted', async () => {
   expect(pre.querySelector('.hljs-keyword')).not.toBeNull()
   expect(pre.textContent).toBe(code)
 })
+
+test('clicking inside the panel then closing with Esc keeps Space working', async () => {
+  const grid = await toGrid(await setup())
+  fireEvent.keyDown(grid, { key: ' ' })
+  fireEvent.mouseDown(screen.getByTestId('preview-meta'))
+  fireEvent.click(screen.getByTestId('preview-meta'))
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  expect(dialog()).toBeNull()
+  await waitFor(() => expect(document.activeElement).toBe(grid))
+  fireEvent.keyDown(document.activeElement!, { key: ' ' })
+  expect(dialog()).not.toBeNull()
+})
+
+test('the overlay has no focusable controls', async () => {
+  const grid = await toGrid(await setup())
+  fireEvent.keyDown(grid, { key: ' ' })
+  expect(dialog()!.querySelectorAll('button, a, input, [tabindex]').length).toBe(0)
+  expect(dialog()!.getAttribute('aria-modal')).toBe('true')
+})
+
+test('trailing newline does not count as an extra line', async () => {
+  items = [item(1, { text: 'a\nb\n', title: 'a' })]
+  const grid = await toGrid(await setup())
+  fireEvent.keyDown(grid, { key: ' ' })
+  expect(screen.getByTestId('preview-meta').textContent).toMatch(/^2 行 · 4 文字 · /)
+})
+
+test('arrows clamp at the first and last item', async () => {
+  const grid = await toGrid(await setup())
+  fireEvent.keyDown(grid, { key: ' ' })
+  fireEvent.keyDown(grid, { key: 'ArrowLeft' })
+  expect(dialog()!.textContent).toContain('item-1')
+  fireEvent.keyDown(grid, { key: 'ArrowRight' })
+  fireEvent.keyDown(grid, { key: 'ArrowRight' })
+  fireEvent.keyDown(grid, { key: 'ArrowRight' })
+  expect(dialog()!.textContent).toContain('item-3')
+  fireEvent.keyDown(grid, { key: 'Enter' })
+  expect(api.copyItem).toHaveBeenCalledWith(3)
+})
+
+test('an items reload does not swap the previewed item; if it vanishes the preview closes', async () => {
+  let notify: () => void = () => {}
+  api.onItemsChanged = vi.fn((cb: () => void) => { notify = cb; return () => {} })
+  const grid = await toGrid(await setup())
+  fireEvent.keyDown(grid, { key: 'ArrowRight' })
+  fireEvent.keyDown(grid, { key: ' ' })
+  items = [item(0), ...items]
+  notify()
+  await waitFor(() => expect(screen.getAllByTestId('card')).toHaveLength(4))
+  expect(dialog()!.textContent).toContain('item-2')
+  items = items.filter((i) => i.id !== 2)
+  notify()
+  await waitFor(() => expect(dialog()).toBeNull())
+})
