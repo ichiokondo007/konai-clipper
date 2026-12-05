@@ -29,6 +29,7 @@ export function useKeyboard(actions: KeyboardActions): void {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      if (e.isComposing || e.keyCode === 229) return // IME 変換中はキーを奪わない
       const a = ref.current
       const inSearch = a.isSearchFocused()
       const stop = (): void => e.preventDefault()
@@ -52,7 +53,7 @@ export function useKeyboard(actions: KeyboardActions): void {
       if (e.key === 'Escape') return stop(), a.hideWindow()
       if (e.key === '/') return stop(), a.focusSearch()
       if (e.key === 'Enter') return stop(), a.copyAt(a.selectedIndex)
-      if (e.key === 'Delete') return stop(), a.deleteSelected()
+      if (e.key === 'Delete') return stop(), e.repeat ? undefined : a.deleteSelected()
       // Space（プレビュー）は Task 11 でここに追加する。この Task では何も消費しない。
       const dir = NAV[e.key]
       if (dir) {

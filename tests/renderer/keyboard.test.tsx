@@ -155,12 +155,14 @@ test('Tab switches tabs', async () => {
 
 test('onShown resets query, focus and selection', async () => {
   const search = await setup()
+  fireEvent.change(search, { target: { value: 'x' } })
   await toGrid(search)
   fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
-  fireEvent.change(search, { target: { value: 'x' } })
   act(() => shown())
   expect(search.value).toBe('')
   expect(document.activeElement).toBe(search)
+  fireEvent.keyDown(search, { key: 'Enter' })
+  expect(api.copyItem).toHaveBeenCalledWith(1)
 })
 
 test('a failed search keeps previous items', async () => {
@@ -172,4 +174,56 @@ test('a failed search keeps previous items', async () => {
   await waitFor(() => expect(err).toHaveBeenCalled())
   expect(screen.getByText('item-1')).toBeTruthy()
   err.mockRestore()
+})
+
+test('Enter and Escape during IME composition are ignored', async () => {
+  const search = await setup()
+  fireEvent.change(search, { target: { value: 'にほん' } })
+  fireEvent.keyDown(search, { key: 'Enter', isComposing: true })
+  expect(api.copyItem).not.toHaveBeenCalled()
+  fireEvent.keyDown(search, { key: 'Escape', isComposing: true })
+  fireEvent.keyDown(search, { key: 'Escape', keyCode: 229 })
+  expect(search.value).toBe('にほん')
+  expect(api.hideWindow).not.toHaveBeenCalled()
+})
+
+test('a rejecting deleteItem shows no toast and does not crash', async () => {
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const search = await setup()
+  await toGrid(search)
+  api.deleteItem.mockRejectedValueOnce(new Error('boom'))
+  fireEvent.keyDown(document.activeElement!, { key: 'Delete' })
+  await waitFor(() => expect(err).toHaveBeenCalled())
+  expect(screen.queryByText('削除しました')).toBeNull()
+  expect(screen.getByText('item-1')).toBeTruthy()
+  err.mockRestore()
+})
+
+test('a rejecting copyItem is caught', async () => {
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const search = await setup()
+  api.copyItem.mockRejectedValueOnce(new Error('boom'))
+  fireEvent.keyDown(search, { key: 'Enter' })
+  await waitFor(() => expect(err).toHaveBeenCalled())
+  err.mockRestore()
+})
+
+test('Delete auto-repeat is ignored', async () => {
+  const search = await setup()
+  await toGrid(search)
+  fireEvent.keyDown(document.activeElement!, { key: 'Delete', repeat: true })
+  expect(api.deleteItem).not.toHaveBeenCalled()
+})
+
+test('a newer delete replaces the toast and undo restores the latest id', async () => {
+  const search = await setup()
+  await toGrid(search)
+  fireEvent.keyDown(document.activeElement!, { key: 'Delete' })
+  await waitFor(() => expect(screen.queryByText('item-1')).toBeNull())
+  fireEvent.keyDown(document.activeElement!, { key: 'Delete' })
+  await waitFor(() => expect(screen.queryByText('item-2')).toBeNull())
+  expect(screen.getAllByText('削除しました')).toHaveLength(1)
+  fireEvent.click(screen.getByText('元に戻す'))
+  expect(api.restoreItem).toHaveBeenCalledTimes(1)
+  expect(api.restoreItem).toHaveBeenCalledWith(2)
 })

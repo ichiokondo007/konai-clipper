@@ -49,7 +49,10 @@ export default function App(): React.JSX.Element {
     if (deletedId === null) return
     const id = deletedId
     setDeletedId(null)
-    void window.clipper.restoreItem(id).then(reload)
+    window.clipper
+      .restoreItem(id)
+      .catch((err) => console.error('restore failed', err))
+      .finally(reload)
   }
 
   useKeyboard({
@@ -61,15 +64,16 @@ export default function App(): React.JSX.Element {
     select: setSelectedIndex,
     copyAt: (i) => {
       const item = items[i]
-      if (item) void window.clipper.copyItem(item.id)
+      if (item) window.clipper.copyItem(item.id).catch((err) => console.error('copy failed', err))
     },
     deleteSelected: () => {
       const item = items[selectedIndex]
       if (!item) return
-      void window.clipper.deleteItem(item.id).then(() => {
-        setDeletedId(item.id)
-        reload()
-      })
+      window.clipper
+        .deleteItem(item.id)
+        .then(() => setDeletedId(item.id))
+        .catch((err) => console.error('delete failed', err))
+        .finally(reload)
     },
     focusSearch: () => searchRef.current?.focus(),
     focusGrid: () => gridRef.current?.focus(),
