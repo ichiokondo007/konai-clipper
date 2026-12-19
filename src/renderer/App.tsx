@@ -5,6 +5,10 @@ import { SearchBar } from './components/SearchBar'
 import { TabBar, type Tab } from './components/TabBar'
 import { PreviewOverlay } from './components/PreviewOverlay'
 import { Toast } from './components/Toast'
+import { ContextMenu } from './components/ContextMenu'
+import { formatTable, type OutputFormat } from '@shared/table'
+import { tableOf } from './lib/tableOf'
+import type { Item } from '@shared/types'
 import { useItems } from './hooks/useItems'
 import { useKeyboard } from './hooks/useKeyboard'
 
@@ -19,7 +23,9 @@ export default function App(): React.JSX.Element {
   const [, setTick] = useState(0)
   const [deletedId, setDeletedId] = useState<number | null>(null)
   const [previewId, setPreviewId] = useState<number | null>(null)
-  const [notice, setNotice] = useState<number | null>(null) // お知らせトースト（値が変わるとタイマーを引き直す）
+  // お知らせトースト。id が変わるとタイマーを引き直す
+  const [notice, setNotice] = useState<{ id: number; message: string } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; itemId: number } | null>(null)
   const { items, reload } = useItems(query, tab)
   const columns = useColumns()
   const searchRef = useRef<HTMLInputElement>(null)
@@ -38,6 +44,7 @@ export default function App(): React.JSX.Element {
         setQuery('')
         setSelectedIndex(0)
         setPreviewId(null)
+        setMenu(null)
         searchRef.current?.focus()
         setTick((n) => n + 1) // 「5分前」などの相対時刻を再計算させる
       }),
@@ -47,7 +54,17 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     setSelectedIndex(0)
     setPreviewId(null)
+    setMenu(null)
   }, [query, tab])
+  // メニュー対象の項目が一覧から消えたら閉じる
+  useEffect(() => {
+    if (menu && !items.some((i) => i.id === menu.itemId)) setMenu(null)
+  }, [items, menu])
+  const closeMenu = useCallback(() => {
+    setMenu(null)
+    gridRef.current?.focus()
+  }, [])
+  const showNotice = (message: string): void => setNotice((n) => ({ id: (n?.id ?? 0) + 1, message }))
   // 表示中の項目は id で固定する。一覧が再読込されても入れ替わらず、消えたら閉じる。
   useEffect(() => {
     if (previewId === null) return
@@ -81,10 +98,31 @@ export default function App(): React.JSX.Element {
     window.clipper
       .copyItem(item.id)
       .then((res) => {
-        if (!res.ok) setNotice((n) => (n ?? 0) + 1)
+        if (!res.ok) showNotice('元のデータが見つかりません')
       })
       .catch((err) => console.error('copy failed', err))
   }
+  const deleteItem = (item: Item): void => {
+    window.clipper
+      .deleteItem(item.id)
+      .then(() => setDeletedId(item.id))
+      .catch((err) => console.error('delete failed', err))
+      .finally(reload)
+  }
+  const convertItem = (item: Item, to: OutputFormat): void => {
+    const table = tableOf(item)
+    if (!table) return showNotice('表として読み取れませんでした')
+    window.clipper
+      .copyText(formatTable(table.rows, to))
+      .then((res) => {
+        if (!res.ok) showNotice('表として読み取れませんでした')
+      })
+      .catch((err) => {
+        console.error('convert failed', err)
+        showNotice('表として読み取れませんでした')
+      })
+  }
+  const menuItem = menu ? items.find((i) => i.id === menu.itemId) : undefined
   const previewItem = items.find((i) => i.id === previewId)
   const step = (delta: -1 | 1): void => {
     const cur = items.findIndex((i) => i.id === previewId)
@@ -110,12 +148,15 @@ export default function App(): React.JSX.Element {
     copyAt,
     deleteSelected: () => {
       const item = items[selectedIndex]
-      if (!item) return
-      window.clipper
-        .deleteItem(item.id)
-        .then(() => setDeletedId(item.id))
-        .catch((err) => console.error('delete failed', err))
-        .finally(reload)
+      if (item) deleteItem(item)
+    },
+    menuOpen: menu !== null,
+    openMenuAtSelection: () => {
+      const item = items[selectedIndex]
+      const card = gridRef.current?.children[selectedIndex] as HTMLElement | undefined
+      if (!item || !card) return
+      const r = card.getBoundingClientRect()
+      setMenu({ x: r.left + 8, y: r.bottom - 8, itemId: item.id })
     },
     focusSearch: () => searchRef.current?.focus(),
     focusGrid: () => gridRef.current?.focus(),
@@ -137,7 +178,19 @@ export default function App(): React.JSX.Element {
             {tab === 'snippets' ? 'スニペットはまだありません' : query ? '見つかりませんでした' : 'まだ何もコピーされていません'}
           </div>
         ) : (
-          <CardGrid ref={gridRef} items={items} selectedIndex={selectedIndex} onSelect={setSelectedIndex} columns={columns} />
+          <CardGrid
+            ref={gridRef}
+            items={items}
+            selectedIndex={selectedIndex}
+            onSelect={setSelectedIndex}
+            columns={columns}
+            onContextMenu={(i, e) => {
+              e.preventDefault()
+              if (previewId !== null) return
+              setSelectedIndex(i)
+              setMenu({ x: e.clientX, y: e.clientY, itemId: items[i].id })
+            }}
+          />
         )}
       </div>
       <footer className="border-t border-border px-3 py-1.5 text-[11px] text-muted">
@@ -152,7 +205,20 @@ export default function App(): React.JSX.Element {
           onNext={() => step(1)}
         />
       )}
-      {notice !== null && <Toast id={notice} message="元のデータが見つかりません" stacked onExpire={expireNotice} />}
+      {menu && menuItem && (
+        <ContextMenu
+          key={`${menu.itemId}:${menu.x}:${menu.y}`}
+          x={menu.x}
+          y={menu.y}
+          item={menuItem}
+          onPreview={() => setPreviewId(menuItem.id)}
+          onCopy={() => copyAt(items.indexOf(menuItem))}
+          onConvert={(to) => convertItem(menuItem, to)}
+          onDelete={() => deleteItem(menuItem)}
+          onClose={closeMenu}
+        />
+      )}
+      {notice !== null && <Toast id={notice.id} message={notice.message} stacked onExpire={expireNotice} />}
       {deletedId !== null && <Toast id={deletedId} onUndo={undoDelete} onExpire={expireToast} />}
     </div>
   )

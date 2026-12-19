@@ -43,3 +43,11 @@ test('color card renders swatch with the color', () => {
   render(<Card item={item({ kind: 'color', text: '#BD93F9', title: '#BD93F9' })} selected={false} onClick={() => {}} />)
   expect(screen.getByTestId('swatch').style.backgroundColor).toBe('rgb(189, 147, 249)')
 })
+
+test('table card shows the 表 mark; plain text card does not', () => {
+  const { unmount } = render(<Card item={item({ text: 'A\tB\n1\t2', title: 'A B' })} selected={false} onClick={() => {}} />)
+  expect(screen.getByText('表')).toBeTruthy()
+  unmount()
+  render(<Card item={item({})} selected={false} onClick={() => {}} />)
+  expect(screen.queryByText('表')).toBeNull()
+})

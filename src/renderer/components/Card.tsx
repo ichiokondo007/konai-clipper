@@ -1,12 +1,15 @@
+import { useMemo } from 'react'
 import type { Item } from '@shared/types'
 import { highlighted } from '../lib/highlight'
 import { kindLabel } from '../lib/kind'
 import { relativeTime } from '../lib/time'
+import { tableOf } from '../lib/tableOf'
 
 interface CardProps {
   item: Item
   selected: boolean
   onClick: () => void
+  onContextMenu?: (e: React.MouseEvent) => void
 }
 
 function firstLines(text: string, n = 4): string {
@@ -68,18 +71,21 @@ function Body({ item }: { item: Item }): React.JSX.Element {
   }
 }
 
-export function Card({ item, selected, onClick }: CardProps): React.JSX.Element {
+export function Card({ item, selected, onClick, onContextMenu }: CardProps): React.JSX.Element {
+  const isTable = useMemo(() => tableOf(item) !== null, [item])
   return (
     <div
       data-testid="card"
       onClick={onClick}
+      onContextMenu={onContextMenu}
       className={[
-        'flex flex-col gap-1.5 rounded-lg border bg-card p-2.5 cursor-default select-none min-w-0',
+        'relative flex flex-col gap-1.5 rounded-lg border bg-card p-2.5 cursor-default select-none min-w-0',
         selected ? 'border-accent ring-1 ring-accent' : 'border-border',
         item.filesMissing ? 'opacity-50' : ''
       ].join(' ')}
     >
-      <div className="truncate text-[12.5px] font-semibold text-text">{item.title}</div>
+      {isTable && <span className="absolute right-2.5 top-2 text-[10px] text-muted">表</span>}
+      <div className={`truncate text-[12.5px] font-semibold text-text ${isTable ? 'pr-5' : ''}`}>{item.title}</div>
       <Body item={item} />
       <div className="mt-auto flex justify-between pt-0.5 text-[10.5px] text-muted">
         <span>{item.filesMissing ? '見つかりません' : kindLabel(item)}</span>
