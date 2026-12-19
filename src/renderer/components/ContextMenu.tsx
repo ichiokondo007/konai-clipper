@@ -73,6 +73,20 @@ export function ContextMenu({ x, y, item, onPreview, onCopy, onConvert, onDelete
   const [top, setTop] = useState<TopId>('preview')
   const [sub, setSub] = useState<OutputFormat | null>(null) // サブメニューが開いていれば、その中の選択位置
   const [subOpen, setSubOpen] = useState(false)
+  const subRef = useRef<HTMLDivElement>(null)
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const cancelClose = (): void => {
+    if (closeTimer.current) clearTimeout(closeTimer.current)
+    closeTimer.current = null
+  }
+  useEffect(() => cancelClose, [])
+
+  // サブメニューの実測の幅で、右にはみ出すなら左側へ出す
+  useLayoutEffect(() => {
+    const root = rootRef.current?.getBoundingClientRect()
+    const s = subRef.current?.getBoundingClientRect()
+    if (subOpen && root && s) setFlip(root.right + s.width + 2 > window.innerWidth)
+  }, [subOpen, pos])
 
   // 画面外にはみ出さないよう内側へずらす
   useLayoutEffect(() => {
@@ -84,7 +98,6 @@ export function ContextMenu({ x, y, item, onPreview, onCopy, onConvert, onDelete
       x: Math.max(4, Math.min(x, window.innerWidth - w - 4)),
       y: Math.max(4, Math.min(y, window.innerHeight - h - 4))
     })
-    setFlip(Math.min(x, window.innerWidth - w - 4) + w + 150 > window.innerWidth)
   }, [x, y])
 
   const openSub = (): void => {
@@ -103,8 +116,10 @@ export function ContextMenu({ x, y, item, onPreview, onCopy, onConvert, onDelete
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.isComposing || e.keyCode === 229) return
+      // メニュー表示中のキーはグリッドへ渡さない（後続のリスナーが再描画後の状態で受け取らないよう止める）
+      e.preventDefault()
+      e.stopImmediatePropagation()
       if (e.ctrlKey || e.metaKey) return
-      e.preventDefault() // メニュー表示中のキーはグリッドへ渡さない
       const s = stateRef.current
       const move = (list: string[], cur: string | null, d: 1 | -1): string => {
         const i = cur === null ? -1 : list.indexOf(cur)
@@ -144,11 +159,16 @@ export function ContextMenu({ x, y, item, onPreview, onCopy, onConvert, onDelete
 
   const hoverTop = (id: TopId): void => {
     setTop(id)
-    setSub(null)
-    setSubOpen(false)
+    cancelClose()
     if (id === 'convert') {
       setSubOpen(true)
       setSub(null)
+    } else if (subOpen) {
+      // 斜めに動かしてサブメニューへ向かう間にちらつかないよう、少し待ってから閉じる
+      closeTimer.current = setTimeout(() => {
+        setSubOpen(false)
+        setSub(null)
+      }, 150)
     }
   }
 
@@ -175,8 +195,10 @@ export function ContextMenu({ x, y, item, onPreview, onCopy, onConvert, onDelete
         />
         {subOpen && table && (
           <div
+            ref={subRef}
             role="menu"
             aria-label="変換先"
+            onMouseEnter={cancelClose}
             className={`absolute top-0 ${flip ? 'right-full mr-0.5' : 'left-full ml-0.5'} ${panel}`}
           >
             {FORMATS.map((f) => (

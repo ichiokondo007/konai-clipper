@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { flushSync } from 'react-dom'
+import { cleanup, act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { Item } from '@shared/types'
 import App from '../../src/renderer/App'
 
@@ -147,4 +148,71 @@ test('clicking outside closes the menu', async () => {
   fireEvent.contextMenu(cs[0])
   fireEvent.mouseDown(document.body)
   expect(menus()).toHaveLength(0)
+})
+
+// 本物のキーイベントでは、メニューの再描画がグリッドのリスナーより先に走りうる。それを再現する。
+function pressWithFlush(key: string, init: KeyboardEventInit = {}): void {
+  const flush = (): void => flushSync(() => {})
+  window.addEventListener('keydown', flush, true) // メニューのリスナーより後ろに登録される
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
+  })
+  window.removeEventListener('keydown', flush, true)
+}
+
+test('Escape on the menu closes it only, even if the update flushes before the grid listener', async () => {
+  await cards()
+  const grid = await toGrid()
+  fireEvent.keyDown(grid, { key: 'F10', shiftKey: true })
+  pressWithFlush('Escape')
+  expect(menus()).toHaveLength(0)
+  expect(api.hideWindow).not.toHaveBeenCalled()
+})
+
+test('Enter on コピー copies once and Delete deletes once', async () => {
+  await cards()
+  const grid = await toGrid()
+  fireEvent.keyDown(grid, { key: 'F10', shiftKey: true })
+  fireEvent.keyDown(window, { key: 'ArrowDown' }) // コピー
+  pressWithFlush('Enter')
+  expect(api.copyItem).toHaveBeenCalledTimes(1)
+
+  fireEvent.keyDown(grid, { key: 'F10', shiftKey: true })
+  fireEvent.keyDown(window, { key: 'ArrowUp' }) // 削除
+  pressWithFlush('Enter')
+  await waitFor(() => expect(api.deleteItem).toHaveBeenCalledTimes(1))
+})
+
+test('Alt+1, Tab and Space are swallowed while the menu is open', async () => {
+  await cards()
+  const grid = await toGrid()
+  fireEvent.keyDown(grid, { key: 'F10', shiftKey: true })
+  pressWithFlush('1', { altKey: true })
+  pressWithFlush('Tab')
+  pressWithFlush(' ')
+  expect(api.copyItem).not.toHaveBeenCalled()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(menus()).toHaveLength(1)
+})
+
+test('moving to another row closes the submenu after a short delay, unless the pointer enters it', async () => {
+  const cs = await cards()
+  fireEvent.contextMenu(cs[1])
+  fireEvent.mouseEnter(entry('表に変換'))
+  expect(menus()).toHaveLength(2)
+  vi.useFakeTimers()
+  try {
+    fireEvent.mouseEnter(entry('削除'))
+    expect(menus()).toHaveLength(2) // まだ閉じない
+    act(() => void vi.advanceTimersByTime(200))
+    expect(menus()).toHaveLength(1)
+
+    fireEvent.mouseEnter(entry('表に変換'))
+    fireEvent.mouseEnter(entry('削除'))
+    fireEvent.mouseEnter(screen.getByRole('menu', { name: '変換先' }))
+    act(() => void vi.advanceTimersByTime(200))
+    expect(menus()).toHaveLength(2) // サブメニューに入ったので残る
+  } finally {
+    vi.useRealTimers()
+  }
 })
