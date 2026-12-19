@@ -43,3 +43,23 @@ test('tableOf falls back to text and ignores non-text kinds', () => {
   expect(tableOf({ kind: 'text', text: 'A\tB\n1\t2', html: null } as Item)!.format).toBe('tsv')
   expect(tableOf({ kind: 'url', text: 'https://a,b', html: null } as Item)).toBeNull()
 })
+
+const wrap = (cell: string): string => `<table><tr><td>${cell}</td><td>z</td></tr><tr><td>1</td><td>2</td></tr></table>`
+test('block children inside a cell are separated by newlines', () => {
+  expect(htmlTableRows(wrap('<p>a</p><p>b</p>'))![0][0]).toBe('a\nb')
+  expect(htmlTableRows(wrap('<div>a</div><div>b</div>'))![0][0]).toBe('a\nb')
+  expect(htmlTableRows(wrap('<ul><li>a</li><li>b</li></ul>'))![0][0]).toBe('a\nb')
+  expect(htmlTableRows(wrap('<p>a</p>'))![0][0]).toBe('a')
+})
+test('inline elements keep source spacing', () => {
+  expect(htmlTableRows(wrap('<span>a</span><span>b</span>'))![0][0]).toBe('ab')
+  expect(htmlTableRows(wrap('<span>a</span> <span>b</span>'))![0][0]).toBe('a b')
+})
+test('rows without cells are skipped and do not count toward the minimum', () => {
+  expect(htmlTableRows('<table><tr></tr><tr><td>a</td><td>b</td></tr></table>')).toBeNull()
+  expect(htmlTableRows('<table><tr><td>a</td><td>b</td></tr><tr></tr><tr><td>c</td><td>d</td></tr></table>')).toEqual([['a', 'b'], ['c', 'd']])
+})
+test('a rowspan to the right survives a row that ends early', () => {
+  const html = '<table><tr><td>a</td><td>b</td><td rowspan="3">c</td></tr><tr><td>d</td></tr><tr><td>e</td><td>f</td></tr><tr><td>g</td><td>h</td><td>i</td></tr></table>'
+  expect(htmlTableRows(html)).toEqual([['a', 'b', 'c'], ['d', '', ''], ['e', 'f', ''], ['g', 'h', 'i']])
+})
