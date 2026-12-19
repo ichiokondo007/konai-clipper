@@ -10,6 +10,10 @@ function setup(found: Item | null = item) {
   const calls: string[] = []
   const repo = {
     search: vi.fn(() => [item]),
+    upsert: vi.fn(() => {
+      calls.push('upsert')
+      return { id: 7, created: true }
+    }),
     get: vi.fn(() => found),
     markUsed: vi.fn((id: number) => void calls.push(`markUsed:${id}`)),
     softDelete: vi.fn(),
@@ -53,6 +57,27 @@ describe('ipc handlers', () => {
     })
     await expect(h.copy(7)).resolves.toEqual({ ok: false })
     expect(calls).toEqual(['expect:hash7', 'write:7'])
+  })
+  test('copyText: upsert -> expect(hash) -> write -> markUsed -> hide -> changed', async () => {
+    const { h, calls } = setup()
+    await expect(h.copyText('a | b')).resolves.toEqual({ ok: true })
+    expect(calls).toEqual(['upsert', 'expect:hash7', 'write:7', 'markUsed:7', 'hide', 'changed'])
+  })
+  test('copyText of whitespace or oversized text is ok:false and touches nothing', async () => {
+    const { h, calls, writeItem } = setup()
+    await expect(h.copyText('  \n\t')).resolves.toEqual({ ok: false })
+    await expect(h.copyText('x'.repeat(5_000_001))).resolves.toEqual({ ok: false })
+    expect(calls).toEqual([])
+    expect(writeItem).not.toHaveBeenCalled()
+  })
+  test('copyText keeps the window open when nothing could be written', async () => {
+    const { h, calls, writeItem } = setup()
+    writeItem.mockImplementationOnce(async (i: Item) => {
+      calls.push(`write:${i.id}`)
+      return false
+    })
+    await expect(h.copyText('a | b')).resolves.toEqual({ ok: false })
+    expect(calls).toEqual(['upsert', 'expect:hash7', 'write:7'])
   })
   test('delete / restore / search delegate to repo', () => {
     const { h, repo } = setup()

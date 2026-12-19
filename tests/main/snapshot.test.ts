@@ -2,7 +2,7 @@ import { describe, test, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { isSecret, readSnapshot } from '../../src/main/clipboard/snapshot'
+import { isSecret, readSnapshot, textItem } from '../../src/main/clipboard/snapshot'
 import { ImageStore, type ImageOps } from '../../src/main/images/store'
 import { fakePort, makePng } from '../helpers/fake-port'
 
@@ -52,6 +52,13 @@ describe('readSnapshot', () => {
   test('rtf falls back to the Windows raw format', async () => {
     const port = fakePort({ 'text/plain': 'Hi', 'raw:Rich Text Format': '{\\rtf1 Hi}' })
     expect((await readSnapshot(port, { readFiles: noFiles, images, imageSignature: fakeSig }))!.rtf).toBe('{\\rtf1 Hi}')
+  })
+
+  test('textItem matches readSnapshot text items', async () => {
+    for (const text of ['Hello', 'https://example.com/x', 'const a = 1;\nfunction f() { return a }']) {
+      const snap = await readSnapshot(fakePort({ 'text/plain': text }), { readFiles: noFiles, images, imageSignature: fakeSig })
+      expect(textItem(text)).toEqual(snap)
+    }
   })
 
   test('text is classified', async () => {

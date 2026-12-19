@@ -40,6 +40,7 @@ export interface CopyResult { ok: boolean }
 export interface ClipperApi {
   search(q: SearchQuery): Promise<Item[]>
   copyItem(id: number): Promise<CopyResult>         // コピー → 先頭へ → ウィンドウを閉じる
+  copyText(text: string): Promise<CopyResult>  // 変換結果をテキスト項目として保存 → コピー → ウィンドウを閉じる
   deleteItem(id: number): Promise<void>        // 論理削除
   restoreItem(id: number): Promise<void>       // 削除の取り消し
   hideWindow(): Promise<void>
