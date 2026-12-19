@@ -73,3 +73,22 @@ test('displayWidth treats combining marks as 0 and iterates by code point', () =
   expect(displayWidth('𠮷')).toBe(2)
   expect(displayWidth('ｱ')).toBe(1)
 })
+
+// review fixes
+test.each(['Hello, world\nfoo, bar', 'I went there, and then\nwe ate, and slept', 'name, age\nTaro, 20'])(
+  'comma-space prose is not csv: %j', (s) => expect(parseTextTable(s)).toBeNull())
+test('compact csv still parses', () => {
+  expect(parseTextTable('a,b\n1,2')).toEqual({ format: 'csv', rows: [['a', 'b'], ['1', '2']] })
+})
+test('comma-space inside quotes does not block csv', () => {
+  expect(parseTextTable('"a, b",c\n1,2')).toEqual({ format: 'csv', rows: [['a, b', 'c'], ['1', '2']] })
+})
+test('whitespace-only lines separate paragraphs', () => {
+  expect(parseTextTable('intro\n  \na\tb\n1\t2')!.rows).toEqual([['a', 'b'], ['1', '2']])
+  expect(parseTextTable('hi there\n \t \na,b\n1,2')!.rows).toEqual([['a', 'b'], ['1', '2']])
+})
+test('emoji count as width 2', () => {
+  expect(displayWidth('⭐')).toBe(2)
+  expect(displayWidth('✅')).toBe(2)
+  expect(displayWidth('🚀')).toBe(2)
+})
