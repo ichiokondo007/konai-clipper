@@ -1,0 +1,154 @@
+import { app, BrowserWindow, clipboard, ClipboardItem, nativeTheme } from 'electron'
+import { appendFileSync, mkdirSync } from 'node:fs'
+import type { Settings } from '@shared/types'
+import { needsX11Relaunch, parseArgs, relaunchSpec } from './args'
+import { createLaunchQueue } from './secondInstance'
+import { setAutostart } from './autostart'
+import { ClipboardWatcher } from './clipboard/watcher'
+import { readFilePaths } from './clipboard/files'
+import { electronClipboardPort } from './clipboard/port'
+import { readSnapshot } from './clipboard/snapshot'
+import { writeItem } from './clipboard/writer'
+import { setupHotkey } from './hotkey'
+import { openDb } from './db/connection'
+import { nativeImageOps } from './images/native-ops'
+import { imageSignature } from './images/signature'
+import { ImageStore } from './images/store'
+import { registerIpc } from './ipc'
+import { ItemRepository } from './items/repository'
+import { prune } from './items/retention'
+import { dataPaths } from './paths'
+import { registerClipProtocol, registerClipScheme } from './protocol'
+import { loadSettings, saveSettings } from './settings'
+import { createTray } from './tray'
+import { applyTheme, createMainWindow, hideWindow, resolveTheme, sendToWindow, showWindow, toggleWindow, toggleWindowFromTray } from './window'
+
+// KONAI_DEBUG=<file>: append lifecycle events to that file (stdout is detached after the x11 relaunch)
+const debugFile = process.env['KONAI_DEBUG']
+const debug = (...a: unknown[]): void => {
+  if (!debugFile) return
+  try {
+    appendFileSync(debugFile, `${a.join(' ')}\n`)
+  } catch {
+    /* the debug hook must never throw */
+  }
+}
+const HOUR_MS = 3_600_000
+
+registerClipScheme() // must run before app ready
+const launches = createLaunchQueue<string[]>()
+
+function start(): void {
+  const paths = dataPaths(app.getPath('userData'))
+  mkdirSync(app.getPath('userData'), { recursive: true })
+  let settings = loadSettings(paths.settings)
+
+  const db = openDb(paths.db)
+  const repo = new ItemRepository(db)
+  const images = new ImageStore({ images: paths.images, thumbs: paths.thumbs }, nativeImageOps)
+  registerClipProtocol({ imagesDir: paths.images, thumbsDir: paths.thumbs })
+
+  const runRetention = (): void => {
+    try {
+      const s = settings
+      images.remove([...repo.purgeDeleted(), ...prune(db, Date.now(), { maxItems: s.maxItems, maxDays: s.maxDays })])
+    } catch (err) {
+      debug('retention failed', err)
+    }
+  }
+  runRetention()
+  const retentionTimer = setInterval(runRetention, HOUR_MS)
+
+  const notifyChanged = (): void => sendToWindow('items:changed')
+  const port = electronClipboardPort(clipboard, ClipboardItem)
+  const watcher = new ClipboardWatcher({
+    port,
+    repo,
+    read: (p, sig) => readSnapshot(p, { readFiles: (types) => readFilePaths(p, process.platform, { types }), images, imageSignature: sig }),
+    onChange: () => {
+      debug('clipboard item recorded')
+      notifyChanged()
+    },
+    imageSignature,
+    isPaused: () => settings.paused
+  })
+  watcher.start()
+
+  createMainWindow({ getTheme: () => resolveTheme(settings.theme, nativeTheme.shouldUseDarkColors) })
+  registerIpc({
+    repo,
+    watcher,
+    writeItem: (item) => writeItem(item, { port, platform: process.platform }),
+    hideWindow,
+    getSettings: () => settings,
+    notifyChanged
+  })
+
+  let disposeHotkey = setupHotkey(settings, toggleWindow, debug)
+  const onSettingsChanged = (s: Settings, prev: Settings): void => {
+    if (s.hotkeyMode === prev.hotkeyMode && s.accelerator === prev.accelerator) return
+    disposeHotkey()
+    disposeHotkey = setupHotkey(s, toggleWindow, debug)
+  }
+
+  const applyAutostart = (): void => {
+    if (app.isPackaged) setAutostart(settings.autostart) // dev runs would register the bare electron binary
+  }
+  const tray = createTray({
+    getSettings: () => settings,
+    update: (patch) => {
+      const prev = settings
+      settings = { ...settings, ...patch }
+      saveSettings(paths.settings, settings)
+      if (patch.theme !== undefined) applyTheme()
+      if (patch.autostart !== undefined) applyAutostart()
+      tray.refresh()
+      onSettingsChanged(settings, prev)
+    },
+    show: showWindow,
+    toggle: toggleWindowFromTray
+  })
+  applyAutostart()
+
+  launches.attach((argv) => {
+    debug('second-instance argv', argv.slice(1).join(' '))
+    if (parseArgs(argv).toggle) {
+      toggleWindow()
+      debug('toggled, visible=' + (BrowserWindow.getAllWindows()[0]?.isVisible() ?? 'n/a'))
+    } else showWindow()
+  })
+  app.on('window-all-closed', () => {}) // tray-resident: never quit on last window
+  app.on('quit', () => {
+    disposeHotkey()
+    watcher.stop()
+    clearInterval(retentionTimer)
+    try {
+      db.sqlite.close()
+    } catch {
+      /* already closed */
+    }
+  })
+
+  if (!parseArgs(process.argv).hidden) showWindow()
+  debug('ready', paths.db)
+}
+
+if (!app.requestSingleInstanceLock()) {
+  // Another instance holds the lock; Electron forwards our argv (e.g. --toggle) to it. Never relaunch here.
+  debug('lock denied, forwarding to running instance')
+  app.quit()
+} else if (needsX11Relaunch(process.platform, process.env, process.argv)) {
+  app.releaseSingleInstanceLock()
+  const spec = relaunchSpec(process.argv, process.env, process.execPath)
+  debug('relaunching under x11:', spec.execPath, spec.args.join(' '))
+  // Electron's browser process cannot FUSE-mount (fusermount fails with EPERM under its no_new_privs), so the relaunched
+  // AppImage must extract itself instead of mounting. Slower, but only when the x11 flag was not already passed
+  // (the .desktop entry and the autostart entry pass it, so normal starts never get here).
+  if (process.env.APPIMAGE) process.env.APPIMAGE_EXTRACT_AND_RUN = '1'
+  app.relaunch(spec)
+  app.exit(0)
+} else {
+  // Registered before ready so a launch forwarded while we are still starting is queued, not lost.
+  app.on('second-instance', (_e, argv) => launches.push(argv))
+  app.whenReady().then(start)
+}

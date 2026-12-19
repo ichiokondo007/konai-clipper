@@ -1,0 +1,51 @@
+export type ItemKind = 'text' | 'code' | 'url' | 'color' | 'image' | 'file'
+
+export interface Item {
+  id: number
+  kind: ItemKind
+  title: string                 // 表示用 1 行
+  text: string | null           // プレーンテキスト（text/code/url/color）
+  html: string | null
+  rtf: string | null
+  lang: string | null           // code のときの言語（highlight.js の名前）、不明なら null
+  imagePath: string | null      // image の原寸
+  thumbPath: string | null      // image / 画像ファイルのサムネイル
+  width: number | null
+  height: number | null
+  filePaths: string[] | null    // file のとき
+  filesMissing: boolean         // file のとき、1 つでも存在しなければ true（読み出し時に計算）
+  contentHash: string
+  createdAt: number             // epoch ms
+  lastUsedAt: number            // epoch ms。並び順はこれの降順
+  isSnippet: boolean
+  isPinned: boolean
+}
+
+export interface SearchQuery { text: string; tab: 'history' | 'snippets'; limit: number }
+
+export type ThemeSetting = 'system' | 'dark' | 'light'
+export interface Settings {
+  theme: ThemeSetting                  // 既定 'system'
+  hotkeyMode: 'double-shift' | 'accelerator'   // 既定 'double-shift'
+  accelerator: string                  // 既定 'CommandOrControl+Shift+V'
+  maxItems: number                     // 既定 10000
+  maxDays: number                      // 既定 90
+  paused: boolean                      // 既定 false
+  autostart: boolean                   // 既定 true
+}
+
+/** ok=false: 何も書き込めなかった（元ファイルが無い等）。ウィンドウは閉じず、並び順も変えない */
+export interface CopyResult { ok: boolean }
+
+export interface ClipperApi {
+  search(q: SearchQuery): Promise<Item[]>
+  copyItem(id: number): Promise<CopyResult>         // コピー → 先頭へ → ウィンドウを閉じる
+  deleteItem(id: number): Promise<void>        // 論理削除
+  restoreItem(id: number): Promise<void>       // 削除の取り消し
+  hideWindow(): Promise<void>
+  getSettings(): Promise<Settings>
+  fileUrl(path: string): string                // 画像表示用 'clip-file://' URL
+  onItemsChanged(cb: () => void): () => void   // 解除関数を返す
+  onShown(cb: () => void): () => void          // ウィンドウ表示のたび（検索欄リセット用）
+  onThemeChanged(cb: (t: 'dark' | 'light') => void): () => void
+}

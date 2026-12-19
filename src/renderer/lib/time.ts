@@ -1,0 +1,12 @@
+export function relativeTime(ms: number, now: number): string {
+  const sec = Math.floor((now - ms) / 1000)
+  if (sec < 60) return 'たった今'
+  const min = Math.floor(sec / 60)
+  if (min < 60) return `${min}分前`
+  const hour = Math.floor(min / 60)
+  if (hour < 24) return `${hour}時間前`
+  const day = Math.floor(hour / 24)
+  if (day < 7) return `${day}日前`
+  const d = new Date(ms)
+  return `${d.getMonth() + 1}月${d.getDate()}日`
+}
