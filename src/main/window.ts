@@ -13,6 +13,8 @@ export const MIN_SIZE = { width: 640, height: 420 }
 export const BAR_HEIGHT = 32
 const MIN_BAR_OVERLAP = 100
 const SAVE_DEBOUNCE_MS = 500
+/** 前面へ出そうとしてからこの時間内にもう一度切り替えられ、まだフォーカスが無ければ閉じる */
+const FOCUS_RETRY_MS = 2000
 const BG: Record<ResolvedTheme, string> = { dark: '#1b1c22', light: '#f6f6f9' } // theme.css --bg
 
 export function resolveTheme(setting: Settings['theme'], systemDark: boolean): ResolvedTheme {
@@ -61,10 +63,16 @@ export function chooseBounds(saved: WindowBounds | null, workAreas: WindowBounds
   return barVisible ? b : centerIn(cursorArea)
 }
 
-/** 呼び出しキー・トレイでの切り替え。固定表示中にほかのアプリへ移っていたら、閉じずに前面へ出す。 */
-export function toggleAction(s: { visible: boolean; focused: boolean; pinned: boolean }): 'show' | 'hide' | 'focus' {
+type ToggleState = { visible: boolean; focused: boolean; pinned: boolean; focusAttemptedRecently?: boolean }
+
+/**
+ * 呼び出しキー・トレイでの切り替え。固定表示中にほかのアプリへ移っていたら、閉じずに前面へ出す。
+ * ただし直前に前面へ出そうとしたのにまだフォーカスが無い（OS が拒んだ）なら、押すたびに 'focus' で
+ * 閉じられなくなるので閉じる。
+ */
+export function toggleAction(s: ToggleState): 'show' | 'hide' | 'focus' {
   if (!s.visible) return 'show'
-  if (s.pinned && !s.focused) return 'focus'
+  if (s.pinned && !s.focused && !s.focusAttemptedRecently) return 'focus'
   return 'hide'
 }
 
@@ -72,8 +80,8 @@ export function toggleAction(s: { visible: boolean; focused: boolean; pinned: bo
  * トレイのクリック。トレイを押すと先にウィンドウがフォーカスを失うので、固定表示中でも
  * 「たった今フォーカスを失った」ならフォーカスがあったものとして扱い、今まで通り閉じる。
  */
-export function trayToggleAction(s: { visible: boolean; focused: boolean; pinned: boolean; blurredJustNow: boolean }): 'show' | 'hide' | 'focus' {
-  return toggleAction({ visible: s.visible, focused: s.focused || s.blurredJustNow, pinned: s.pinned })
+export function trayToggleAction(s: ToggleState & { blurredJustNow: boolean }): 'show' | 'hide' | 'focus' {
+  return toggleAction({ ...s, focused: s.focused || s.blurredJustNow })
 }
 
 let win: BrowserWindow | null = null
@@ -88,6 +96,7 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null
 let placedBounds: WindowBounds | null = null // where showWindow put the window; not a user choice, so not saved
 const guard = new ToggleGuard()
 const pinnedBlur = new ToggleGuard() // a blur while pinned (the window stays open)
+const focusAttempt = new ToggleGuard(Date.now, FOCUS_RETRY_MS) // last 'focus' toggle (the OS may refuse it)
 
 const alive = (): BrowserWindow | null => (win && !win.isDestroyed() ? win : null)
 
@@ -180,6 +189,8 @@ export function createMainWindow(opts: {
     show: false,
     frame: false,
     resizable: true,
+    maximizable: false, // double-clicking the drag bar would maximize, and the maximized bounds would be saved
+    fullscreenable: false,
     alwaysOnTop: true,
     skipTaskbar: true,
     backgroundColor: BG[getTheme()],
@@ -245,7 +256,11 @@ export function showWindow(): void {
 export function hideWindow(): void {
   const w = alive()
   if (!w?.isVisible()) return
-  flushBounds()
+  try {
+    flushBounds() // must run while visible (hidden bounds are unreliable)
+  } catch {
+    /* saving the position must never keep the window from hiding */
+  }
   w.hide()
 }
 
@@ -253,6 +268,7 @@ function runToggle(w: BrowserWindow, action: 'show' | 'hide' | 'focus'): void {
   if (action === 'show') showWindow()
   else if (action === 'hide') hideWindow()
   else {
+    focusAttempt.markBlurHide()
     w.show()
     w.focus()
   }
@@ -261,7 +277,7 @@ function runToggle(w: BrowserWindow, action: 'show' | 'hide' | 'focus'): void {
 export function toggleWindow(): void {
   const w = alive()
   if (!w) return
-  runToggle(w, toggleAction({ visible: w.isVisible(), focused: w.isFocused(), pinned }))
+  runToggle(w, toggleAction({ visible: w.isVisible(), focused: w.isFocused(), pinned, focusAttemptedRecently: focusAttempt.shouldIgnore() }))
 }
 
 /** Tray click: toggles, except right after the window hid itself on blur (that blur was caused by this click). */
@@ -269,5 +285,14 @@ export function toggleWindowFromTray(): void {
   const w = alive()
   if (!w) return
   if (!w.isVisible() && guard.shouldIgnore()) return
-  runToggle(w, trayToggleAction({ visible: w.isVisible(), focused: w.isFocused(), pinned, blurredJustNow: pinnedBlur.shouldIgnore() }))
+  runToggle(
+    w,
+    trayToggleAction({
+      visible: w.isVisible(),
+      focused: w.isFocused(),
+      pinned,
+      blurredJustNow: pinnedBlur.shouldIgnore(),
+      focusAttemptedRecently: focusAttempt.shouldIgnore()
+    })
+  )
 }

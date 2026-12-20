@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { Category, CategoryCounts, Item } from '@shared/types'
 import App from '../../src/renderer/App'
 
@@ -85,6 +85,24 @@ test('category filter is kept when switching tabs', async () => {
   await waitFor(() =>
     expect(api.search).toHaveBeenCalledWith(expect.objectContaining({ tab: 'snippets', category: 'cli' }))
   )
+})
+
+test('reopening the window (onShown) resets the category to all', async () => {
+  let shown!: () => void
+  api.onShown = vi.fn((cb: () => void) => {
+    shown = cb
+    return () => {}
+  })
+  render(<App />)
+  await screen.findAllByText('item-1')
+  fireEvent.click(screen.getByRole('button', { name: /^CLI/ }))
+  await screen.findAllByText('item-3')
+  expect(screen.queryByText('item-1')).toBeNull()
+  api.search.mockClear()
+  act(() => shown())
+  await screen.findAllByText('item-1')
+  expect(api.search.mock.lastCall[0]).not.toHaveProperty('category')
+  expect(screen.getByRole('button', { name: /^すべて/ }).getAttribute('aria-current')).toBe('true')
 })
 
 test('Ctrl+B collapses and persists; works while the search box is focused', async () => {

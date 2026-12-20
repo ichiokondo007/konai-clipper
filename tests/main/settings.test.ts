@@ -2,7 +2,7 @@ import { describe, test, expect } from 'vitest'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DEFAULT_SETTINGS, loadSettings, saveSettings } from '../../src/main/settings'
+import { DEFAULT_SETTINGS, loadSettings, saveSettings, trySaveSettings } from '../../src/main/settings'
 
 const tmp = (): string => join(mkdtempSync(join(tmpdir(), 'settings-')), 'settings.json')
 const withJson = (v: unknown): string => {
@@ -80,5 +80,19 @@ describe('settings', () => {
     saveSettings(f, { ...DEFAULT_SETTINGS, theme: 'light' })
     expect(existsSync(`${f}.tmp`)).toBe(false)
     expect(JSON.parse(readFileSync(f, 'utf8')).theme).toBe('light')
+  })
+
+  test('trySaveSettings reports a failed write instead of throwing', () => {
+    const blocker = tmp()
+    writeFileSync(blocker, 'not a directory')
+    const errors: unknown[] = []
+    expect(trySaveSettings(join(blocker, 'settings.json'), DEFAULT_SETTINGS, (e) => errors.push(e))).toBe(false)
+    expect(errors).toHaveLength(1)
+  })
+
+  test('trySaveSettings writes the file when it can', () => {
+    const f = tmp()
+    expect(trySaveSettings(f, { ...DEFAULT_SETTINGS, theme: 'dark' }, () => {})).toBe(true)
+    expect(loadSettings(f).theme).toBe('dark')
   })
 })

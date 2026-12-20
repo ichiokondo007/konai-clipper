@@ -77,6 +77,7 @@ export default function App(): React.JSX.Element {
     () =>
       window.clipper.onShown(() => {
         setQuery('')
+        setCategory(null) // a leftover filter could make hotkey -> Enter paste the wrong item (kept across tab switches)
         setSelectedIndex(0)
         setPreviewId(null)
         setMenu(null)

@@ -64,3 +64,14 @@ export function saveSettings(file: string, s: Settings): void {
   writeFileSync(tmp, JSON.stringify(s, null, 2), 'utf8') // 書き込み途中のクラッシュで settings.json を壊さない
   renameSync(tmp, file)
 }
+
+/** 書けなくても投げない（呼び出し側はメモリ上の値で動き続ける）。成功したら true */
+export function trySaveSettings(file: string, s: Settings, onError: (err: unknown) => void): boolean {
+  try {
+    saveSettings(file, s)
+    return true
+  } catch (err) {
+    onError(err)
+    return false
+  }
+}

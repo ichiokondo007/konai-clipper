@@ -63,6 +63,12 @@ describe('toggleAction', () => {
     expect(toggleAction({ visible: true, focused: false, pinned: true })).toBe('focus')
     expect(toggleAction({ visible: true, focused: true, pinned: true })).toBe('hide')
   })
+  test('pinned and unfocused right after a focus attempt (the OS refused focus) -> hide', () => {
+    expect(toggleAction({ visible: true, focused: false, pinned: true, focusAttemptedRecently: true })).toBe('hide')
+  })
+  test('pinned and unfocused with no recent focus attempt -> focus', () => {
+    expect(toggleAction({ visible: true, focused: false, pinned: true, focusAttemptedRecently: false })).toBe('focus')
+  })
 })
 
 describe('trayToggleAction', () => {
@@ -75,5 +81,8 @@ describe('trayToggleAction', () => {
   test('otherwise same as toggleAction', () => {
     expect(trayToggleAction({ visible: false, focused: false, pinned: true, blurredJustNow: true })).toBe('show')
     expect(trayToggleAction({ visible: true, focused: true, pinned: false, blurredJustNow: false })).toBe('hide')
+  })
+  test('pinned, blurred long ago, but focus was just attempted (refused) -> hide', () => {
+    expect(trayToggleAction({ visible: true, focused: false, pinned: true, blurredJustNow: false, focusAttemptedRecently: true })).toBe('hide')
   })
 })

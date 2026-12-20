@@ -21,7 +21,7 @@ import { ItemRepository } from './items/repository'
 import { prune } from './items/retention'
 import { dataPaths } from './paths'
 import { registerClipProtocol, registerClipScheme } from './protocol'
-import { loadSettings, saveSettings } from './settings'
+import { loadSettings, trySaveSettings } from './settings'
 import { createTray } from './tray'
 import {
   applyTheme,
@@ -98,7 +98,7 @@ function start(): void {
     const changed = (Object.keys(patch) as (keyof Settings)[]).filter((k) => JSON.stringify(prev[k]) !== JSON.stringify(next[k]))
     if (changed.length === 0) return
     settings = next
-    saveSettings(paths.settings, settings)
+    trySaveSettings(paths.settings, settings, (err) => debug('save settings failed', err)) // keep the in-memory value
     if (changed.includes('theme')) applyTheme()
     if (changed.includes('autostart')) applyAutostart()
     if (changed.some((k) => TRAY_KEYS.includes(k))) tray.refresh()
@@ -132,7 +132,11 @@ function start(): void {
       } catch {
         dir = app.getPath('home')
       }
-      const opts = { defaultPath: join(dir, defaultName), filters: [{ name: 'PNG', extensions: ['png'] }] }
+      const opts: Electron.SaveDialogOptions = {
+        defaultPath: join(dir, defaultName),
+        filters: [{ name: 'PNG', extensions: ['png'] }],
+        properties: ['showOverwriteConfirmation']
+      }
       const win = getWindow()
       const res = await suppressBlurHide(() => (win ? dialog.showSaveDialog(win, opts) : dialog.showSaveDialog(opts)))
       if (res.canceled || !res.filePath) return 'canceled'
