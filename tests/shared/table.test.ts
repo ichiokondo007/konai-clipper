@@ -103,3 +103,50 @@ test('formatTable handles 250k rows in every format', () => {
   const rows = Array.from({ length: 250_000 }, (_, i) => [String(i), 'x'])
   for (const f of ['markdown', 'csv', 'tsv'] as const) expect(() => formatTable(rows, f)).not.toThrow()
 })
+
+// ---- developer content must not be offered as a table ----
+test.each([
+  '{"a":1,"b":2}\n{"a":3,"b":4}',
+  'x = f(a,b)\ny = g(c,d)',
+  'import os,sys\nfrom a import b,c',
+  '\tgo build\n\tgo test',
+  'all:\n\tmake a\n\tmake b',
+  'a,"unterminated\nb,c',
+  'say "hi",x\n"ok",y',
+  '"a"x,b\n1,2'
+])('not a table: %j', (s) => expect(parseTextTable(s)).toBeNull())
+test('real simple tables still parse', () => {
+  expect(parseTextTable('a,b\n1,2')!.rows).toEqual([['a', 'b'], ['1', '2']])
+  expect(parseTextTable('name,memo\n"Tanaka, T","x"')!.rows).toEqual([['name', 'memo'], ['Tanaka, T', 'x']])
+  expect(parseTextTable('a\tb\tc\n1\t\t3\nx\ty\tz')!.rows).toEqual([['a', 'b', 'c'], ['1', '', '3'], ['x', 'y', 'z']])
+})
+test('an unterminated quote later does not hide an earlier table', () => {
+  expect(parseTextTable('a,b\n1,2\n\nz,"oops\nq,r')!.rows).toEqual([['a', 'b'], ['1', '2']])
+})
+
+// ---- markdown padding cap ----
+test('a 20,000-char cell in a 1,000-row table does not explode the markdown output', () => {
+  const rows = Array.from({ length: 1000 }, (_, i) => [i === 5 ? 'x'.repeat(20_000) : 'k' + i, 'v'])
+  const input = rows.reduce((n, r) => n + r.join('').length, 0)
+  const out = formatTable(rows, 'markdown')
+  expect(out.length).toBeLessThan(2 * input)
+  expect(out).toContain('| ' + 'x'.repeat(20_000) + ' | v')
+})
+test('columns pad to at most 40 display columns; longer cells stay unpadded', () => {
+  const out = formatTable([['h', 'x'], ['a'.repeat(40), 'y'], ['b'.repeat(50), 'z']], 'markdown').split('\n')
+  expect(out[0]).toBe('| h' + ' '.repeat(39) + ' | x   |')
+  expect(out[3]).toBe('| ' + 'b'.repeat(50) + ' | z   |')
+})
+
+// ---- which table is "first" ----
+test('the earliest table wins across formats (csv above markdown)', () => {
+  const t = parseTextTable('a,b\n1,2\n\n| X | Y |\n|---|---|\n| 1 | 2 |')
+  expect(t).toEqual({ format: 'csv', rows: [['a', 'b'], ['1', '2']] })
+})
+test('markdown above csv stays markdown', () => {
+  expect(parseTextTable('| X | Y |\n|---|---|\n| 1 | 2 |\n\na,b\n1,2')!.format).toBe('markdown')
+})
+test('prose with a pipe right under a table is not absorbed', () => {
+  const t = parseTextTable('| A | B |\n|---|---|\n| 1 | 2 |\nsee a | b for details')
+  expect(t!.rows).toEqual([['A', 'B'], ['1', '2']])
+})
