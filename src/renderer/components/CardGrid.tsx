@@ -34,7 +34,7 @@ export const CardGrid = forwardRef<HTMLDivElement, CardGridProps>(function CardG
       }}
       tabIndex={-1}
       className="grid flex-1 content-start gap-2 overflow-y-auto p-3 outline-none"
-      style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+      style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: 'max-content' }}
     >
       {items.map((item, i) => (
         <ErrorBoundary
