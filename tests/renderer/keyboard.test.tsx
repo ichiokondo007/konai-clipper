@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import type { Item } from '@shared/types'
 import App from '../../src/renderer/App'
 import { TOAST_MS } from '../../src/renderer/components/Toast'
+import { useKeyboard, type KeyboardActions } from '../../src/renderer/hooks/useKeyboard'
 
 function item(id: number): Item {
   return {
@@ -38,7 +39,8 @@ beforeEach(() => {
     resizeBy: vi.fn(async () => {}),
     countByCategory: vi.fn(async () => ({ all: 0, text: 0, cli: 0, url: 0, notion: 0, file: 0, folder: 0, image: 0, other: 0 })),
     updateUi: vi.fn(async () => {}),
-    getSettings: vi.fn(async () => ({ sidebarOpen: true }))
+    getSettings: vi.fn(async () => ({ sidebarOpen: true })),
+    setItemPinned: vi.fn(async () => {})
   }
   vi.stubGlobal('clipper', api)
 })
@@ -258,4 +260,64 @@ test('Ctrl+B is ignored with Alt or Meta held', async () => {
   fireEvent.keyDown(search, { key: 'b', ctrlKey: true, altKey: true })
   fireEvent.keyDown(search, { key: 'b', ctrlKey: true, metaKey: true })
   expect(api.updateUi).not.toHaveBeenCalled()
+})
+
+test('Ctrl+P toggles the pin from the search box and the grid; auto-repeat is ignored', async () => {
+  const search = await setup()
+  fireEvent.keyDown(search, { key: 'p', ctrlKey: true })
+  expect(api.setItemPinned).toHaveBeenCalledWith(1, true)
+  fireEvent.keyDown(search, { key: 'p', ctrlKey: true, repeat: true })
+  expect(api.setItemPinned).toHaveBeenCalledTimes(1)
+  await toGrid(search)
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
+  fireEvent.keyDown(document.activeElement!, { key: 'P', ctrlKey: true })
+  expect(api.setItemPinned).toHaveBeenLastCalledWith(2, true)
+  expect(api.setItemPinned).toHaveBeenCalledTimes(2)
+})
+
+function actions(over: Partial<KeyboardActions> = {}): KeyboardActions {
+  const noop = (): void => {}
+  return {
+    itemCount: 3, columns: 3, selectedIndex: 0, query: '', isSearchFocused: () => false,
+    select: vi.fn(), copyAt: vi.fn(), deleteSelected: vi.fn(), focusSearch: noop, focusGrid: noop, clearQuery: noop,
+    hideWindow: vi.fn(), nextTab: vi.fn(), toggleSidebar: vi.fn(), previewOpen: false, canOpenPreview: () => true,
+    togglePreview: vi.fn(), closePreview: noop, stepPreview: noop, menuOpen: false, openMenuAtSelection: vi.fn(),
+    togglePinSelected: vi.fn(), snippetSelected: vi.fn(), dialogOpen: false,
+    ...over
+  }
+}
+
+test('Ctrl+P and Ctrl+S call their actions; with a dialog open only Ctrl+B gets through', () => {
+  const a = actions()
+  const { unmount } = renderHook(() => useKeyboard(a))
+  fireEvent.keyDown(window, { key: 'p', ctrlKey: true })
+  fireEvent.keyDown(window, { key: 's', ctrlKey: true })
+  fireEvent.keyDown(window, { key: 's', ctrlKey: true, repeat: true })
+  expect(a.togglePinSelected).toHaveBeenCalledTimes(1)
+  expect(a.snippetSelected).toHaveBeenCalledTimes(1)
+  unmount()
+
+  const d = actions({ dialogOpen: true })
+  renderHook(() => useKeyboard(d))
+  for (const init of [
+    { key: 'p', ctrlKey: true }, { key: 's', ctrlKey: true }, { key: 'Enter' }, { key: ' ' }, { key: 'Delete' },
+    { key: 'j' }, { key: 'Tab' }, { key: 'Escape' }, { key: '/' }, { key: '1', altKey: true }, { key: 'F10', shiftKey: true }
+  ]) fireEvent.keyDown(window, init)
+  for (const fn of [d.togglePinSelected, d.snippetSelected, d.copyAt, d.togglePreview, d.deleteSelected, d.select, d.nextTab, d.hideWindow, d.openMenuAtSelection]) {
+    expect(fn).not.toHaveBeenCalled()
+  }
+  fireEvent.keyDown(window, { key: 'b', ctrlKey: true })
+  expect(d.toggleSidebar).toHaveBeenCalledTimes(1)
+})
+
+test('Ctrl+P and Ctrl+S do nothing while the preview or the menu is open', () => {
+  for (const over of [{ previewOpen: true }, { menuOpen: true }]) {
+    const a = actions(over)
+    const { unmount } = renderHook(() => useKeyboard(a))
+    fireEvent.keyDown(window, { key: 'p', ctrlKey: true })
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true })
+    expect(a.togglePinSelected).not.toHaveBeenCalled()
+    expect(a.snippetSelected).not.toHaveBeenCalled()
+    unmount()
+  }
 })

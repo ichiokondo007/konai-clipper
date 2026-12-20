@@ -2,19 +2,22 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Item } from '@shared/types'
 import type { OutputFormat } from '@shared/table'
 import { tableOf } from '../lib/tableOf'
+import type { Tab } from './TabBar'
 
 interface ContextMenuProps {
   x: number
   y: number
   item: Item
+  tab: Tab
   onPreview: () => void
   onCopy: () => void
+  onTogglePin: () => void
   onConvert: (to: OutputFormat) => void
   onDelete: () => void
   onClose: () => void
 }
 
-type TopId = 'preview' | 'copy' | 'convert' | 'delete'
+type TopId = 'preview' | 'copy' | 'pin' | 'convert' | 'delete'
 
 const FORMATS: { to: OutputFormat; label: string }[] = [
   { to: 'markdown', label: 'Markdown 表' },
@@ -60,14 +63,17 @@ function Row({ label, hint, arrow, disabled, active, expanded, onHover, onClick 
   )
 }
 
-export function ContextMenu({ x, y, item, onPreview, onCopy, onConvert, onDelete, onClose }: ContextMenuProps): React.JSX.Element {
+export function ContextMenu({ x, y, item, tab, onPreview, onCopy, onTogglePin, onConvert, onDelete, onClose }: ContextMenuProps): React.JSX.Element {
   const table = useMemo(() => tableOf(item), [item])
   const rootRef = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ x, y })
   const [flip, setFlip] = useState(false)
   const topEnabled: TopId[] = useMemo(
-    () => (['preview', 'copy', 'convert', 'delete'] as TopId[]).filter((id) => id !== 'convert' || table !== null),
-    [table]
+    () =>
+      (['preview', 'copy', 'pin', 'convert', 'delete'] as TopId[]).filter(
+        (id) => (id !== 'convert' || table !== null) && (id !== 'pin' || tab === 'history')
+      ),
+    [table, tab]
   )
   const subEnabled = useMemo(() => FORMATS.filter((f) => table !== null && f.to !== table.format).map((f) => f.to), [table])
   const [top, setTop] = useState<TopId>('preview')
@@ -139,6 +145,7 @@ export function ContextMenu({ x, y, item, onPreview, onCopy, onConvert, onDelete
         if (s.subOpen) return s.sub ? run(() => onConvert(s.sub as OutputFormat)) : undefined
         if (s.top === 'preview') return run(onPreview)
         if (s.top === 'copy') return run(onCopy)
+        if (s.top === 'pin') return run(onTogglePin)
         if (s.top === 'delete') return run(onDelete)
         return openSub()
       }
@@ -146,7 +153,7 @@ export function ContextMenu({ x, y, item, onPreview, onCopy, onConvert, onDelete
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [subEnabled, topEnabled, onPreview, onCopy, onConvert, onDelete, onClose])
+  }, [subEnabled, topEnabled, onPreview, onCopy, onTogglePin, onConvert, onDelete, onClose])
 
   // メニュー外のクリックで閉じる
   useEffect(() => {
@@ -183,6 +190,15 @@ export function ContextMenu({ x, y, item, onPreview, onCopy, onConvert, onDelete
     >
       <Row label="プレビュー" hint="Space" active={top === 'preview'} onHover={() => hoverTop('preview')} onClick={() => run(onPreview)} />
       <Row label="コピー" hint="Enter" active={top === 'copy'} onHover={() => hoverTop('copy')} onClick={() => run(onCopy)} />
+      {tab === 'history' && (
+        <Row
+          label={item.isPinned ? 'ピンを外す' : 'ピン止め'}
+          hint="Ctrl+P"
+          active={top === 'pin'}
+          onHover={() => hoverTop('pin')}
+          onClick={() => run(onTogglePin)}
+        />
+      )}
       <div className="relative">
         <Row
           label="表に変換"

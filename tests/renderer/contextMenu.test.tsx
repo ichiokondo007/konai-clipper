@@ -34,7 +34,8 @@ beforeEach(() => {
     resizeBy: vi.fn(async () => {}),
     countByCategory: vi.fn(async () => ({ all: 0, text: 0, cli: 0, url: 0, notion: 0, file: 0, folder: 0, image: 0, other: 0 })),
     updateUi: vi.fn(async () => {}),
-    getSettings: vi.fn(async () => ({ sidebarOpen: true }))
+    getSettings: vi.fn(async () => ({ sidebarOpen: true })),
+    setItemPinned: vi.fn(async () => {})
   }
   vi.stubGlobal('clipper', api)
 })
@@ -103,6 +104,7 @@ test('keyboard: Shift+F10 opens, arrows move, Enter runs, Escape closes without 
 
   fireEvent.keyDown(grid, { key: 'ContextMenu' })
   fireEvent.keyDown(window, { key: 'ArrowDown' }) // コピー
+  fireEvent.keyDown(window, { key: 'ArrowDown' }) // ピン止め
   fireEvent.keyDown(window, { key: 'ArrowDown' }) // 表に変換
   fireEvent.keyDown(window, { key: 'Enter' }) // サブメニューを開く
   expect(menus()).toHaveLength(2)
@@ -242,4 +244,33 @@ test('a clipboard write failure shows コピーできませんでした', async 
   fireEvent.click(entry('CSV'))
   expect(await screen.findByText('コピーできませんでした')).toBeTruthy()
   expect(screen.queryByText('表として読み取れませんでした')).toBeNull()
+})
+
+test('history menu shows ピン止め / ピンを外す and runs it with Enter', async () => {
+  items = [item(1, { isPinned: true }), item(2), item(3)]
+  await cards()
+  const grid = await toGrid()
+  fireEvent.keyDown(grid, { key: 'ArrowLeft' }) // 開いたときはピンしていない item-2 が選ばれている
+  fireEvent.keyDown(grid, { key: 'F10', shiftKey: true })
+  expect(entry('ピンを外す').textContent).toContain('Ctrl+P')
+  fireEvent.keyDown(window, { key: 'ArrowDown' }) // コピー
+  fireEvent.keyDown(window, { key: 'ArrowDown' }) // ピンを外す
+  pressWithFlush('Enter')
+  await waitFor(() => expect(api.setItemPinned).toHaveBeenCalledWith(1, false))
+  expect(menus()).toHaveLength(0)
+
+  fireEvent.keyDown(grid, { key: 'ArrowRight' })
+  fireEvent.keyDown(grid, { key: 'F10', shiftKey: true })
+  fireEvent.click(entry('ピン止め'))
+  await waitFor(() => expect(api.setItemPinned).toHaveBeenCalledWith(2, true))
+  expect(api.copyItem).not.toHaveBeenCalled()
+})
+
+test('the snippets tab menu has no pin entry', async () => {
+  await cards()
+  fireEvent.click(screen.getByRole('tab', { name: 'スニペット' }))
+  await waitFor(() => expect(api.search).toHaveBeenLastCalledWith(expect.objectContaining({ tab: 'snippets' })))
+  fireEvent.contextMenu(screen.getAllByTestId('card')[0])
+  expect(menus()).toHaveLength(1)
+  expect(screen.queryByRole('menuitem', { name: /ピン/ })).toBeNull()
 })

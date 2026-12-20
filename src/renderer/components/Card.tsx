@@ -12,6 +12,9 @@ interface CardProps {
   onClick: () => void
   onDelete: () => void
   onCopy: () => void
+  /** 履歴タブだけ ★ を出す */
+  showPin: boolean
+  onTogglePin: () => void
   onContextMenu?: (e: React.MouseEvent) => void
 }
 
@@ -87,7 +90,7 @@ function footerButton(action: () => void): Pick<React.ButtonHTMLAttributes<HTMLB
   }
 }
 
-export function Card({ item, selected, onClick, onDelete, onCopy, onContextMenu }: CardProps): React.JSX.Element {
+export function Card({ item, selected, onClick, onDelete, onCopy, showPin, onTogglePin, onContextMenu }: CardProps): React.JSX.Element {
   const isTable = useMemo(() => tableOf(item, { forMark: true }) !== null, [item])
   const cat = item.category
   const detail = cardDetail(item)
@@ -141,6 +144,24 @@ export function Card({ item, selected, onClick, onDelete, onCopy, onContextMenu 
           </svg>
           <span>コピー</span>
         </button>
+        {showPin && (
+          <button
+            type="button"
+            aria-label={item.isPinned ? 'ピンを外す' : 'ピン止め'}
+            title={item.isPinned ? 'ピンを外す' : 'ピン止め'}
+            aria-pressed={item.isPinned}
+            tabIndex={-1}
+            {...footerButton(onTogglePin)}
+            className={[
+              'flex h-7 w-7 items-center justify-center rounded-md hover:bg-surface',
+              item.isPinned ? 'text-accent' : 'text-muted hover:text-text'
+            ].join(' ')}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill={item.isPinned ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round">
+              <path d="M8 1.8l1.85 3.9 4.25.55-3.12 2.95.8 4.22L8 11.35 4.22 13.42l.8-4.22L1.9 6.25l4.25-.55z" />
+            </svg>
+          </button>
+        )}
         <span className="ml-auto pr-1">{relativeTime(item.lastUsedAt, Date.now())}</span>
       </div>
     </div>

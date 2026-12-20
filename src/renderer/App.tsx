@@ -14,6 +14,11 @@ import type { Category, Item } from '@shared/types'
 import { useItems } from './hooks/useItems'
 import { useKeyboard } from './hooks/useKeyboard'
 
+/** 開いたときに選ぶ位置: ピンしていない最初の項目（無ければ先頭） */
+function firstUnpinned(items: Item[]): number {
+  return Math.max(items.findIndex((i) => !i.isPinned), 0)
+}
+
 function systemTheme(): 'dark' | 'light' {
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
@@ -22,7 +27,7 @@ export default function App(): React.JSX.Element {
   const [tab, setTab] = useState<Tab>('history')
   const [query, setQuery] = useState('')
   const [selectedIndex, setSelectedIndex] = useState(0)
-  const [, setTick] = useState(0)
+  const [tick, setTick] = useState(0)
   const [deletedId, setDeletedId] = useState<number | null>(null)
   const [previewId, setPreviewId] = useState<number | null>(null)
   // お知らせトースト。id が変わるとタイマーを引き直す
@@ -35,6 +40,27 @@ export default function App(): React.JSX.Element {
   const columns = useColumns()
   const searchRef = useRef<HTMLInputElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
+  // 開いた直後（ユーザーが何か操作するまで）は、一覧が読み直されても「ピンしていない最初の項目」を選び直す
+  const pickOnShow = useRef(true)
+  // ピンを切り替えた項目。再読込で位置が変わっても選択が追いかける（ユーザーが次に操作するまで）
+  const followId = useRef<number | null>(null)
+  useEffect(() => {
+    const onUser = (): void => {
+      pickOnShow.current = false
+      followId.current = null
+    }
+    window.addEventListener('keydown', onUser, true)
+    window.addEventListener('pointerdown', onUser, true)
+    return () => {
+      window.removeEventListener('keydown', onUser, true)
+      window.removeEventListener('pointerdown', onUser, true)
+    }
+  }, [])
+  const selectByUser = useCallback((i: number) => {
+    pickOnShow.current = false
+    followId.current = null
+    setSelectedIndex(i)
+  }, [])
 
   useEffect(() => {
     document.documentElement.dataset.theme = systemTheme()
@@ -77,8 +103,10 @@ export default function App(): React.JSX.Element {
     () =>
       window.clipper.onShown(() => {
         setQuery('')
+        setTab('history')
         setCategory(null) // a leftover filter could make hotkey -> Enter paste the wrong item (kept across tab switches)
-        setSelectedIndex(0)
+        pickOnShow.current = true
+        followId.current = null
         setPreviewId(null)
         setMenu(null)
         searchRef.current?.focus()
@@ -92,6 +120,14 @@ export default function App(): React.JSX.Element {
     setPreviewId(null)
     setMenu(null)
   }, [query, tab, category])
+  useEffect(() => {
+    if (pickOnShow.current) setSelectedIndex(firstUnpinned(items))
+  }, [items, query, tab, category, tick])
+  useEffect(() => {
+    if (followId.current === null) return
+    const idx = items.findIndex((i) => i.id === followId.current)
+    if (idx >= 0) setSelectedIndex(idx)
+  }, [items])
   // メニュー対象の項目が一覧から消えたら閉じる
   useEffect(() => {
     if (menu && !items.some((i) => i.id === menu.itemId)) setMenu(null)
@@ -165,6 +201,14 @@ export default function App(): React.JSX.Element {
         showNotice('表として読み取れませんでした')
       })
   }
+  const togglePin = (item: Item): void => {
+    pickOnShow.current = false
+    followId.current = item.id
+    window.clipper
+      .setItemPinned(item.id, !item.isPinned)
+      .catch((err) => console.error('pin failed', err))
+      .finally(reload)
+  }
   const saveImage = (item: Item): void => {
     window.clipper
       .saveImage(item.id)
@@ -198,7 +242,7 @@ export default function App(): React.JSX.Element {
     selectedIndex,
     query,
     isSearchFocused: () => document.activeElement === searchRef.current,
-    select: setSelectedIndex,
+    select: selectByUser,
     copyAt,
     deleteSelected: () => {
       const item = items[selectedIndex]
@@ -217,7 +261,13 @@ export default function App(): React.JSX.Element {
     clearQuery: () => setQuery(''),
     hideWindow: () => window.clipper.hideWindow(),
     toggleSidebar,
-    nextTab: () => setTab((t) => (t === 'history' ? 'snippets' : 'history'))
+    nextTab: () => setTab((t) => (t === 'history' ? 'snippets' : 'history')),
+    togglePinSelected: () => {
+      const item = items[selectedIndex]
+      if (tab === 'history' && item) togglePin(item)
+    },
+    snippetSelected: () => {}, // Task 7 でスニペット登録 / 区分の変更につなぐ
+    dialogOpen: false // Task 6 でダイアログの表示状態につなぐ
   })
 
   return (
@@ -238,14 +288,16 @@ export default function App(): React.JSX.Element {
             ref={gridRef}
             items={items}
             selectedIndex={selectedIndex}
-            onSelect={setSelectedIndex}
+            onSelect={selectByUser}
             onDelete={deleteItem}
             onCopy={copyAt}
+            showPin={tab === 'history'}
+            onTogglePin={(i) => togglePin(items[i])}
             columns={columns}
             onContextMenu={(i, e) => {
               e.preventDefault()
               if (previewId !== null) return
-              setSelectedIndex(i)
+              selectByUser(i)
               setMenu({ x: e.clientX, y: e.clientY, itemId: items[i].id })
             }}
           />
@@ -274,8 +326,10 @@ export default function App(): React.JSX.Element {
           x={menu.x}
           y={menu.y}
           item={menuItem}
+          tab={tab}
           onPreview={() => setPreviewId(menuItem.id)}
           onCopy={() => copyAt(items.indexOf(menuItem))}
+          onTogglePin={() => togglePin(menuItem)}
           onConvert={(to) => convertItem(menuItem, to)}
           onDelete={() => deleteItem(menuItem)}
           onClose={closeMenu}
