@@ -24,6 +24,11 @@ export function kindLabel(item: Pick<Item, 'kind' | 'lang'>): string {
   }
 }
 
+/** CLI のコマンド（テキストとして保存されたもの）。等幅で表示する */
+export function isCommandText(item: Pick<Item, 'category' | 'kind'>): boolean {
+  return item.category === 'cli' && item.kind === 'text'
+}
+
 /** カードの色帯に出す補足（画像の寸法、件数、言語名、文字数）。無ければ null。 */
 export function cardDetail(item: Item): string | null {
   switch (item.category) {

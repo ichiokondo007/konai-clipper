@@ -1,5 +1,7 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, nativeTheme } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, nativeTheme } from 'electron'
 import { appendFileSync, mkdirSync } from 'node:fs'
+import { copyFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { Settings } from '@shared/types'
 import { needsX11Relaunch, parseArgs, relaunchSpec } from './args'
 import { createLaunchQueue } from './secondInstance'
@@ -24,6 +26,7 @@ import { createTray } from './tray'
 import {
   applyTheme,
   createMainWindow,
+  getWindow,
   hideWindow,
   isPinned,
   resizeBy,
@@ -31,6 +34,7 @@ import {
   sendToWindow,
   setPinned,
   showWindow,
+  suppressBlurHide,
   toggleWindow,
   toggleWindowFromTray
 } from './window'
@@ -119,6 +123,26 @@ function start(): void {
     })
   }
   backfill(0)
+  // 画像の保存。ダイアログでフォーカスが外れてもウィンドウを閉じない
+  const saveImageAs = async (srcPath: string, defaultName: string): Promise<'saved' | 'canceled' | 'failed'> => {
+    try {
+      let dir: string
+      try {
+        dir = app.getPath('pictures')
+      } catch {
+        dir = app.getPath('home')
+      }
+      const opts = { defaultPath: join(dir, defaultName), filters: [{ name: 'PNG', extensions: ['png'] }] }
+      const win = getWindow()
+      const res = await suppressBlurHide(() => (win ? dialog.showSaveDialog(win, opts) : dialog.showSaveDialog(opts)))
+      if (res.canceled || !res.filePath) return 'canceled'
+      await copyFile(srcPath, res.filePath)
+      return 'saved'
+    } catch (err) {
+      debug('save image failed', err)
+      return 'failed'
+    }
+  }
   registerIpc({
     repo,
     watcher,
@@ -129,7 +153,8 @@ function start(): void {
     updateSettings,
     setPinned,
     isPinned,
-    resizeBy
+    resizeBy,
+    saveImageAs
   })
 
   let disposeHotkey = setupHotkey(settings, toggleWindow, debug)

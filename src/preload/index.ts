@@ -23,6 +23,7 @@ const api: ClipperApi = {
   isPinned: () => ipcRenderer.invoke('window:isPinned'),
   resizeBy: (dx, dy) => ipcRenderer.invoke('window:resizeBy', dx, dy),
   getSettings: () => ipcRenderer.invoke('settings:get'),
+  saveImage: (id) => ipcRenderer.invoke('items:saveImage', id),
   fileUrl,
   onItemsChanged: (cb) => subscribe('items:changed', cb),
   onShown: (cb) => subscribe('window:shown', cb),

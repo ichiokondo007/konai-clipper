@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import type { Item } from '@shared/types'
 import { highlighted } from '../lib/highlight'
 import { CATEGORY_LABELS } from '@shared/category'
-import { cardDetail } from '../lib/kind'
+import { cardDetail, isCommandText } from '../lib/kind'
 import { relativeTime } from '../lib/time'
 import { tableOf } from '../lib/tableOf'
 
@@ -38,7 +38,7 @@ function Body({ item }: { item: Item }): React.JSX.Element {
     )
   }
   const text = item.text ?? item.title
-  if (item.category === 'cli' && item.kind === 'text') return <pre className={preview}>{firstLines(text)}</pre>
+  if (isCommandText(item)) return <pre className={preview}>{firstLines(text)}</pre>
   switch (item.kind) {
     case 'code': {
       const html = highlighted(firstLines(text), item.lang)

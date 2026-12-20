@@ -30,6 +30,7 @@ export default function App(): React.JSX.Element {
   const [menu, setMenu] = useState<{ x: number; y: number; itemId: number } | null>(null)
   const [category, setCategory] = useState<Category | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [infoOpen, setInfoOpen] = useState(true)
   const { items, counts, reload } = useItems(query, tab, category)
   const columns = useColumns()
   const searchRef = useRef<HTMLInputElement>(null)
@@ -43,11 +44,13 @@ export default function App(): React.JSX.Element {
   }, [])
 
   const sidebarToggled = useRef(false)
+  const infoToggled = useRef(false)
   useEffect(() => {
     window.clipper
       .getSettings()
       .then((s) => {
         if (!sidebarToggled.current) setSidebarOpen(s.sidebarOpen)
+        if (!infoToggled.current) setInfoOpen(s.infoOpen)
       })
       .catch((err) => console.error('settings failed', err))
   }, [])
@@ -59,6 +62,15 @@ export default function App(): React.JSX.Element {
     sidebarOpenRef.current = next
     setSidebarOpen(next)
     window.clipper.updateUi({ sidebarOpen: next }).catch((err) => console.error('updateUi failed', err))
+  }, [])
+  const infoOpenRef = useRef(infoOpen)
+  infoOpenRef.current = infoOpen
+  const toggleInfo = useCallback(() => {
+    infoToggled.current = true
+    const next = !infoOpenRef.current
+    infoOpenRef.current = next
+    setInfoOpen(next)
+    window.clipper.updateUi({ infoOpen: next }).catch((err) => console.error('updateUi failed', err))
   }, [])
 
   useEffect(
@@ -152,6 +164,17 @@ export default function App(): React.JSX.Element {
         showNotice('表として読み取れませんでした')
       })
   }
+  const saveImage = (item: Item): void => {
+    window.clipper
+      .saveImage(item.id)
+      .then((res) => {
+        if (!res.ok && !res.canceled) showNotice('保存できませんでした')
+      })
+      .catch((err) => {
+        console.error('save failed', err)
+        showNotice('保存できませんでした')
+      })
+  }
   const menuItem = menu ? items.find((i) => i.id === menu.itemId) : undefined
   const previewItem = items.find((i) => i.id === previewId)
   const step = (delta: -1 | 1): void => {
@@ -232,6 +255,11 @@ export default function App(): React.JSX.Element {
       {previewItem && (
         <PreviewOverlay
           item={previewItem}
+          hasPrev={items[0] !== previewItem}
+          hasNext={items[items.length - 1] !== previewItem}
+          infoOpen={infoOpen}
+          onToggleInfo={toggleInfo}
+          onSave={() => saveImage(previewItem)}
           onClose={closePreview}
           onCopy={() => copyAt(items.indexOf(previewItem))}
           onPrev={() => step(-1)}

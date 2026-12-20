@@ -20,6 +20,15 @@ export interface IpcDeps {
   setPinned: (on: boolean) => void
   isPinned: () => boolean
   resizeBy: (dx: number, dy: number) => void
+  /** 保存ダイアログを出して srcPath を書き出す */
+  saveImageAs: (srcPath: string, defaultName: string) => Promise<'saved' | 'canceled' | 'failed'>
+}
+
+/** 保存ダイアログの既定名。`konai-clipper-YYYYMMDD-HHMMSS.png`（作成日時のローカル時刻） */
+function imageFileName(createdAt: number): string {
+  const d = new Date(createdAt)
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `konai-clipper-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.png`
 }
 
 export function createHandlers(deps: IpcDeps) {
@@ -71,7 +80,14 @@ export function createHandlers(deps: IpcDeps) {
       if (typeof dx !== 'number' || typeof dy !== 'number' || !Number.isFinite(dx) || !Number.isFinite(dy)) return
       deps.resizeBy(dx, dy)
     },
-    getSettings: (): Settings => deps.getSettings()
+    getSettings: (): Settings => deps.getSettings(),
+    async saveImage(id: number): Promise<{ ok: boolean; canceled?: boolean }> {
+      const item = repo.get(id)
+      if (!item || item.kind !== 'image' || !item.imagePath) return { ok: false }
+      const result = await deps.saveImageAs(item.imagePath, imageFileName(item.createdAt))
+      if (result === 'saved') return { ok: true }
+      return result === 'canceled' ? { ok: false, canceled: true } : { ok: false }
+    }
   }
 }
 
@@ -89,4 +105,5 @@ export function registerIpc(deps: IpcDeps): void {
   ipcMain.handle('window:isPinned', () => h.isPinned())
   ipcMain.handle('window:resizeBy', (_e, dx: unknown, dy: unknown) => h.resizeBy(dx, dy))
   ipcMain.handle('settings:get', () => h.getSettings())
+  ipcMain.handle('items:saveImage', (_e, id: number) => h.saveImage(id))
 }

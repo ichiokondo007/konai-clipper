@@ -62,6 +62,7 @@ export interface ClipperApi {
   isPinned(): Promise<boolean>
   resizeBy(dx: number, dy: number): Promise<void> // サイズ変更グリップ。最小サイズで止まる
   getSettings(): Promise<Settings>
+  saveImage(id: number): Promise<{ ok: boolean; canceled?: boolean }> // 画像を名前を付けて保存。ウィンドウは閉じない
   fileUrl(path: string): string                // 画像表示用 'clip-file://' URL
   onItemsChanged(cb: () => void): () => void   // 解除関数を返す
   onShown(cb: () => void): () => void          // ウィンドウ表示のたび（検索欄リセット用）

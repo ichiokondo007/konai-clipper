@@ -37,8 +37,9 @@ function setup(found: Item | null = item) {
   })
   const isPinned = vi.fn(() => pinned)
   const resizeBy = vi.fn()
-  const h = createHandlers({ repo, watcher, writeItem, hideWindow, notifyChanged, getSettings, updateSettings, setPinned, isPinned, resizeBy })
-  return { h, calls, repo, writeItem, updateSettings, setPinned, resizeBy }
+  const saveImageAs = vi.fn(async (_src: string, _name: string): Promise<'saved' | 'canceled' | 'failed'> => 'saved')
+  const h = createHandlers({ repo, watcher, writeItem, hideWindow, notifyChanged, getSettings, updateSettings, setPinned, isPinned, resizeBy, saveImageAs })
+  return { h, calls, repo, writeItem, updateSettings, setPinned, resizeBy, saveImageAs, hideWindow }
 }
 
 describe('ipc handlers', () => {
@@ -136,5 +137,28 @@ describe('ipc handlers', () => {
     expect(setPinned).toHaveBeenLastCalledWith(false)
     expect(h.setPinned(1 as unknown as boolean)).toBe(false)
     expect(h.isPinned()).toBe(false)
+  })
+
+  test('saveImage: non-image or missing item does nothing and returns ok:false', async () => {
+    for (const found of [null, { ...item, kind: 'text' } as Item, { ...item, kind: 'image', imagePath: null } as Item]) {
+      const { h, saveImageAs } = setup(found)
+      await expect(h.saveImage(7)).resolves.toEqual({ ok: false })
+      expect(saveImageAs).not.toHaveBeenCalled()
+    }
+  })
+  test('saveImage: passes the image path and a timestamped default name', async () => {
+    const img = { ...item, kind: 'image', imagePath: '/data/images/abc.png', createdAt: new Date(2026, 11, 20, 9, 5, 7).getTime() } as Item
+    const { h, saveImageAs, hideWindow } = setup(img)
+    await expect(h.saveImage(7)).resolves.toEqual({ ok: true })
+    expect(saveImageAs).toHaveBeenCalledExactlyOnceWith('/data/images/abc.png', 'konai-clipper-20261220-090507.png')
+    expect(hideWindow).not.toHaveBeenCalled()
+  })
+  test('saveImage maps canceled / failed', async () => {
+    const img = { ...item, kind: 'image', imagePath: '/data/images/abc.png', createdAt: 0 } as Item
+    const { h, saveImageAs } = setup(img)
+    saveImageAs.mockResolvedValueOnce('canceled')
+    await expect(h.saveImage(7)).resolves.toEqual({ ok: false, canceled: true })
+    saveImageAs.mockResolvedValueOnce('failed')
+    await expect(h.saveImage(7)).resolves.toEqual({ ok: false })
   })
 })
