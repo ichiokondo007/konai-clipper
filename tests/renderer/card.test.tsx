@@ -5,7 +5,7 @@ import { Card } from '../../src/renderer/components/Card'
 
 function item(over: Partial<Item>): Item {
   return {
-    id: 1, kind: 'text', title: 'こんにちは', text: 'こんにちは', html: null, rtf: null, lang: null,
+    id: 1, kind: 'text', category: 'text', title: 'こんにちは', text: 'こんにちは', html: null, rtf: null, lang: null,
     imagePath: null, thumbPath: null, width: null, height: null, filePaths: null, filesMissing: false,
     contentHash: 'h', createdAt: Date.now() - 5 * 60_000, lastUsedAt: Date.now() - 5 * 60_000,
     isSnippet: false, isPinned: false, ...over

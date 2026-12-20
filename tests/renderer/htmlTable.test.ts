@@ -76,7 +76,7 @@ test('tableOf returns null instead of throwing when parsing blows up', async () 
 
 function textItem(over: Partial<Item>): Item {
   return {
-    id: 100, kind: 'text', title: 't', text: 'a\tb\n1\t2', html: null, rtf: null, lang: null,
+    id: 100, kind: 'text', category: 'text', title: 't', text: 'a\tb\n1\t2', html: null, rtf: null, lang: null,
     imagePath: null, thumbPath: null, width: null, height: null, filePaths: null, filesMissing: false,
     contentHash: 'c', createdAt: 0, lastUsedAt: 0, isSnippet: false, isPinned: false, ...over
   }
