@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { CardGrid, useColumns } from './components/CardGrid'
 import { TitleBar } from './components/TitleBar'
 import { ResizeGrip } from './components/ResizeGrip'
-import { Rail } from './components/Rail'
+import { Sidebar } from './components/Sidebar'
 import { SearchBar } from './components/SearchBar'
 import { TabBar, type Tab } from './components/TabBar'
 import { PreviewOverlay } from './components/PreviewOverlay'
@@ -10,7 +10,7 @@ import { Toast } from './components/Toast'
 import { ContextMenu } from './components/ContextMenu'
 import { formatTable, type OutputFormat } from '@shared/table'
 import { tableOf } from './lib/tableOf'
-import type { Item } from '@shared/types'
+import type { Category, Item } from '@shared/types'
 import { useItems } from './hooks/useItems'
 import { useKeyboard } from './hooks/useKeyboard'
 
@@ -28,7 +28,9 @@ export default function App(): React.JSX.Element {
   // お知らせトースト。id が変わるとタイマーを引き直す
   const [notice, setNotice] = useState<{ id: number; message: string } | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; itemId: number } | null>(null)
-  const { items, reload } = useItems(query, tab)
+  const [category, setCategory] = useState<Category | null>(null)
+  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const { items, counts, reload } = useItems(query, tab, category)
   const columns = useColumns()
   const searchRef = useRef<HTMLInputElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
@@ -38,6 +40,21 @@ export default function App(): React.JSX.Element {
     return window.clipper.onThemeChanged((t) => {
       document.documentElement.dataset.theme = t
     })
+  }, [])
+
+  useEffect(() => {
+    window.clipper
+      .getSettings()
+      .then((s) => setSidebarOpen(s.sidebarOpen))
+      .catch((err) => console.error('settings failed', err))
+  }, [])
+  const sidebarOpenRef = useRef(sidebarOpen)
+  sidebarOpenRef.current = sidebarOpen
+  const toggleSidebar = useCallback(() => {
+    const next = !sidebarOpenRef.current
+    sidebarOpenRef.current = next
+    setSidebarOpen(next)
+    window.clipper.updateUi({ sidebarOpen: next }).catch((err) => console.error('updateUi failed', err))
   }, [])
 
   useEffect(
@@ -57,7 +74,7 @@ export default function App(): React.JSX.Element {
     setSelectedIndex(0)
     setPreviewId(null)
     setMenu(null)
-  }, [query, tab])
+  }, [query, tab, category])
   // メニュー対象の項目が一覧から消えたら閉じる
   useEffect(() => {
     if (menu && !items.some((i) => i.id === menu.itemId)) setMenu(null)
@@ -171,6 +188,7 @@ export default function App(): React.JSX.Element {
     focusGrid: () => gridRef.current?.focus(),
     clearQuery: () => setQuery(''),
     hideWindow: () => window.clipper.hideWindow(),
+    toggleSidebar,
     nextTab: () => setTab((t) => (t === 'history' ? 'snippets' : 'history'))
   })
 
@@ -182,10 +200,10 @@ export default function App(): React.JSX.Element {
         <SearchBar ref={searchRef} value={query} onChange={setQuery} />
       </header>
       <div className="flex min-h-0 flex-1">
-        <Rail />
+        <Sidebar open={sidebarOpen} counts={counts} selected={category} onSelect={setCategory} onToggle={toggleSidebar} />
         {items.length === 0 ? (
           <div className="flex flex-1 items-center justify-center text-[13px] text-muted">
-            {tab === 'snippets' ? 'スニペットはまだありません' : query ? '見つかりませんでした' : 'まだ何もコピーされていません'}
+            {category ? 'この種別はありません' : tab === 'snippets' ? 'スニペットはまだありません' : query ? '見つかりませんでした' : 'まだ何もコピーされていません'}
           </div>
         ) : (
           <CardGrid
