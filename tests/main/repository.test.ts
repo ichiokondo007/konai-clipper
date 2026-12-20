@@ -213,6 +213,26 @@ describe('ItemRepository', () => {
     expect(ms2).toBeLessThan(50)
   }, 60_000) // 投入に数秒かかるのでタイムアウトを延ばす
 
+  test('empty history search is served by an index without a temp sort', () => {
+    const db = openDb(':memory:')
+    const repo = new ItemRepository(db, () => 1)
+    // search が実際に組み立てた SQL と引数を横取りして、その実行計画を調べる
+    let captured: { sql: string; params: unknown[] } | null = null
+    const prepare = db.sqlite.prepare.bind(db.sqlite)
+    db.sqlite.prepare = ((sql: string) => {
+      const stmt = prepare(sql)
+      if (!sql.includes('ORDER BY')) return stmt
+      return { all: (...params: unknown[]) => ((captured = { sql, params }), stmt.all(...params)) }
+    }) as typeof db.sqlite.prepare
+    repo.search(hist())
+    db.sqlite.prepare = prepare
+    expect(captured).not.toBeNull()
+    const { sql, params } = captured!
+    const plan = (db.sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as { detail: string }[]).map((r) => r.detail)
+    expect(plan.join('\n')).toContain('items_history_order')
+    expect(plan.join('\n')).not.toContain('TEMP B-TREE')
+  })
+
   test('upsert stores category and search filters by it', () => {
     const repo = mk()
     repo.upsert(txt('npm test'))

@@ -86,7 +86,7 @@ describe('FolderRepository', () => {
     ).run()
     raw.close()
     const db = openDb(file)
-    expect(db.sqlite.pragma('user_version', { simple: true })).toBe(3)
+    expect(db.sqlite.pragma('user_version', { simple: true })).toBe(migrations.length)
     expect(db.sqlite.prepare('SELECT folder_id FROM items').all()).toEqual([{ folder_id: null }])
     db.sqlite.close()
   })

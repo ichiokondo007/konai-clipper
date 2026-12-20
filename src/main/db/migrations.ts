@@ -49,5 +49,9 @@ CREATE TABLE folders (
 );
 CREATE UNIQUE INDEX folders_sibling_name ON folders(IFNULL(parent_id, 0), name COLLATE NOCASE);
 ALTER TABLE items ADD COLUMN folder_id INTEGER REFERENCES folders(id) ON DELETE SET NULL;
+`,
+  // 履歴の並び（ピンが先、新しい順）をソートなしで返す
+  `
+CREATE INDEX items_history_order ON items(is_pinned DESC, last_used_at DESC, id DESC) WHERE deleted_at IS NULL AND is_snippet = 0;
 `
 ]
