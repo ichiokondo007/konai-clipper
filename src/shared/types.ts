@@ -1,8 +1,13 @@
 export type ItemKind = 'text' | 'code' | 'url' | 'color' | 'image' | 'file'
 
+export type Category = 'text' | 'cli' | 'url' | 'notion' | 'file' | 'folder' | 'image' | 'other'
+export const CATEGORIES: readonly Category[] = ['text', 'cli', 'url', 'notion', 'file', 'folder', 'image', 'other']
+export type CategoryCounts = Record<Category | 'all', number>
+
 export interface Item {
   id: number
   kind: ItemKind
+  category: Category            // 表示用の種別。保存時に決まる
   title: string                 // 表示用 1 行
   text: string | null           // プレーンテキスト（text/code/url/color）
   html: string | null
@@ -21,7 +26,7 @@ export interface Item {
   isPinned: boolean
 }
 
-export interface SearchQuery { text: string; tab: 'history' | 'snippets'; limit: number }
+export interface SearchQuery { text: string; tab: 'history' | 'snippets'; limit: number; category?: Category } // category 未指定 = すべて
 
 export type ThemeSetting = 'system' | 'dark' | 'light'
 export interface Settings {

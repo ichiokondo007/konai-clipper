@@ -1,19 +1,21 @@
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
-import type { Item, ItemKind, SearchQuery } from '@shared/types'
+import { CATEGORIES, type Category, type CategoryCounts, type Item, type ItemKind, type SearchQuery } from '@shared/types'
 import type { Db } from '../db/connection'
+import { categoryOf } from './category'
 
-export type NewItem = Omit<Item, 'id' | 'createdAt' | 'lastUsedAt' | 'isSnippet' | 'isPinned' | 'filesMissing'>
+export type NewItem = Omit<Item, 'id' | 'createdAt' | 'lastUsedAt' | 'isSnippet' | 'isPinned' | 'filesMissing' | 'category'>
 
 interface Row {
   id: number; kind: string; title: string; text: string | null; html: string | null; rtf: string | null
   lang: string | null; image_path: string | null; thumb_path: string | null
   width: number | null; height: number | null; file_paths: string | null; content_hash: string
   created_at: number; last_used_at: number; is_snippet: number; is_pinned: number
+  category: string | null
 }
 
 const COLS = `id, kind, title, text, html, rtf, lang, image_path, thumb_path, width, height, file_paths,
-  content_hash, created_at, last_used_at, is_snippet, is_pinned`
+  content_hash, created_at, last_used_at, is_snippet, is_pinned, category`
 
 /** 削除の取り消しを受け付ける時間。これより新しい論理削除行は物理削除しない。 */
 export const UNDO_WINDOW_MS = 60_000
@@ -31,8 +33,16 @@ export function unreferencedPaths(sqlite: Db['sqlite'], rows: PathRow[]): string
 const fileNames = (paths: string[] | null): string =>
   (paths ?? []).map((p) => basename(p.replace(/\\/g, '/'))).join(' ')
 
+const defaultIsDir = (p: string): boolean => {
+  try { return statSync(p).isDirectory() } catch { return false }
+}
+
 export class ItemRepository {
-  constructor(private readonly db: Db, private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly db: Db,
+    private readonly now: () => number = Date.now,
+    private readonly isDir: (path: string) => boolean = defaultIsDir
+  ) {}
 
   upsert(item: NewItem): { id: number; created: boolean } {
     const { sqlite } = this.db
@@ -48,13 +58,13 @@ export class ItemRepository {
       const r = sqlite
         .prepare(
           `INSERT INTO items (kind, title, text, html, rtf, lang, image_path, thumb_path, width, height, file_paths,
-             content_hash, search_text, created_at, last_used_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+             content_hash, search_text, created_at, last_used_at, category)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           item.kind, item.title, item.text, item.html, item.rtf, item.lang, item.imagePath, item.thumbPath,
           item.width, item.height, item.filePaths ? JSON.stringify(item.filePaths) : null,
-          item.contentHash, searchText, t, t
+          item.contentHash, searchText, t, t, categoryOf(item, this.isDir)
         )
       return { id: Number(r.lastInsertRowid), created: true }
     })()
@@ -88,11 +98,49 @@ export class ItemRepository {
         params.push(`%${term.replace(/[\\%_]/g, (c) => '\\' + c)}%`)
       }
     }
+    if (q.category) {
+      where.push('category = ?')
+      params.push(q.category)
+    }
     params.push(q.limit)
     const rows = this.db.sqlite
       .prepare(`SELECT ${COLS} FROM items WHERE ${where.join(' AND ')} ORDER BY last_used_at DESC, id DESC LIMIT ?`)
       .all(...params) as Row[]
     return rows.map((r) => this.toItem(r))
+  }
+
+  /** category が NULL の行（列追加前に保存された行）を最大 batch 件埋め、埋めた件数を返す。 */
+  backfillCategories(batch = 500): number {
+    const { sqlite } = this.db
+    return sqlite.transaction(() => {
+      const rows = sqlite
+        .prepare(`SELECT ${COLS} FROM items WHERE category IS NULL LIMIT ?`)
+        .all(batch) as Row[]
+      const upd = sqlite.prepare('UPDATE items SET category = ? WHERE id = ?')
+      for (const r of rows) upd.run(this.categoryOfRow(r), r.id)
+      return rows.length
+    })()
+  }
+
+  countByCategory(tab: 'history' | 'snippets'): CategoryCounts {
+    const { sqlite } = this.db
+    const snippet = tab === 'snippets' ? 1 : 0
+    const counts = { all: 0, ...Object.fromEntries(CATEGORIES.map((c) => [c, 0])) } as CategoryCounts
+    const grouped = sqlite
+      .prepare('SELECT category, COUNT(*) AS n FROM items WHERE deleted_at IS NULL AND is_snippet = ? AND category IS NOT NULL GROUP BY category')
+      .all(snippet) as { category: Category; n: number }[]
+    for (const g of grouped) {
+      if (g.category in counts) counts[g.category] += g.n
+      counts.all += g.n
+    }
+    const pending = sqlite
+      .prepare(`SELECT ${COLS} FROM items WHERE deleted_at IS NULL AND is_snippet = ? AND category IS NULL`)
+      .all(snippet) as Row[]
+    for (const r of pending) {
+      counts[this.categoryOfRow(r)]++
+      counts.all++
+    }
+    return counts
   }
 
   softDelete(id: number): void {
@@ -123,10 +171,18 @@ export class ItemRepository {
     })()
   }
 
+  private categoryOfRow(r: Row): Category {
+    if (r.category) return r.category as Category
+    return categoryOf(
+      { kind: r.kind as ItemKind, text: r.text, filePaths: r.file_paths ? (JSON.parse(r.file_paths) as string[]) : null },
+      this.isDir
+    )
+  }
+
   private toItem(r: Row): Item {
     const filePaths = r.file_paths ? (JSON.parse(r.file_paths) as string[]) : null
     return {
-      id: r.id, kind: r.kind as ItemKind, title: r.title, text: r.text, html: r.html, rtf: r.rtf, lang: r.lang,
+      id: r.id, kind: r.kind as ItemKind, category: this.categoryOfRow(r), title: r.title, text: r.text, html: r.html, rtf: r.rtf, lang: r.lang,
       imagePath: r.image_path, thumbPath: r.thumb_path, width: r.width, height: r.height,
       filePaths, filesMissing: filePaths ? filePaths.some((p) => !existsSync(p)) : false,
       contentHash: r.content_hash, createdAt: r.created_at, lastUsedAt: r.last_used_at,
