@@ -13,6 +13,7 @@ function subscribe<A extends unknown[]>(channel: string, cb: (...args: A) => voi
 const api: ClipperApi = {
   search: (q) => ipcRenderer.invoke('items:search', q),
   copyItem: (id) => ipcRenderer.invoke('items:copy', id),
+  copyText: (text) => ipcRenderer.invoke('items:copyText', text),
   deleteItem: (id) => ipcRenderer.invoke('items:delete', id),
   restoreItem: (id) => ipcRenderer.invoke('items:restore', id),
   hideWindow: () => ipcRenderer.invoke('window:hide'),

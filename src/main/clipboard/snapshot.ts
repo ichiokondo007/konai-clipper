@@ -56,14 +56,23 @@ export async function readSnapshot(
 
   const text = types.includes('text/plain') ? await port.getText('text/plain') : null
   if (text === null || text.trim() === '') return null
+  return textItem(text, { html: await firstText(port, types, ['text/html']), rtf: await firstText(port, types, RTF_TYPES) })
+}
+
+/** Builds a text-family NewItem (kind/lang/title/contentHash derived from the text). */
+export function textItem(text: string, extra: { html?: string | null; rtf?: string | null } = {}): NewItem {
   const { kind, lang } = classifyText(text)
   return {
-    ...base,
     kind,
     lang,
     text,
-    html: await firstText(port, types, ['text/html']),
-    rtf: await firstText(port, types, RTF_TYPES),
+    html: extra.html ?? null,
+    rtf: extra.rtf ?? null,
+    imagePath: null,
+    thumbPath: null,
+    width: null,
+    height: null,
+    filePaths: null,
     title: titleFor({ kind, text }),
     contentHash: sha256(`${kind}:${text}`)
   }

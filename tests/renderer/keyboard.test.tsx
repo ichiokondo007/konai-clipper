@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { Item } from '@shared/types'
 import App from '../../src/renderer/App'
+import { TOAST_MS } from '../../src/renderer/components/Toast'
 
 function item(id: number): Item {
   return {
@@ -99,13 +100,16 @@ test('Delete deletes, selection stays at same index, and toast undo restores', a
 })
 
 test('toast disappears after 5 seconds', async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true })
   const search = await setup()
   await toGrid(search)
+  // トーストのタイマーは表示後の effect で張られる。偽タイマーに切り替えてから削除し、
+  // act で Promise と effect を確定させたあとに時間を進める（実時間には依存しない）。
+  vi.useFakeTimers()
   fireEvent.keyDown(document.activeElement!, { key: 'Delete' })
-  await screen.findByText('削除しました')
+  await act(async () => {})
+  expect(screen.getByText('削除しました')).toBeTruthy()
   act(() => {
-    vi.advanceTimersByTime(5100)
+    vi.advanceTimersByTime(TOAST_MS + 100)
   })
   expect(screen.queryByText('削除しました')).toBeNull()
 })

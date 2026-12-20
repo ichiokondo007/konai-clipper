@@ -20,6 +20,8 @@ export interface KeyboardActions {
   togglePreview: () => void
   closePreview: () => void
   stepPreview: (delta: -1 | 1) => void
+  menuOpen: boolean
+  openMenuAtSelection: () => void
 }
 
 const NAV: Record<string, NavKey> = {
@@ -39,6 +41,9 @@ export function useKeyboard(actions: KeyboardActions): void {
       const inSearch = a.isSearchFocused()
       const stop = (): void => e.preventDefault()
 
+      // 右クリックメニュー表示中は、キーをメニュー（ContextMenu）が受け取る。グリッドへは渡さない
+      if (a.menuOpen) return
+
       if (a.previewOpen) {
         // プレビュー表示中はキーをすべてプレビューに振り向ける（他のキーは無視）
         if (e.ctrlKey || e.metaKey || e.altKey) return
@@ -52,6 +57,11 @@ export function useKeyboard(actions: KeyboardActions): void {
       }
 
       if (e.key === 'Tab') return stop(), a.nextTab()
+      if ((e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) || e.key === 'ContextMenu') {
+        stop()
+        if (!inSearch && a.itemCount > 0) a.openMenuAtSelection()
+        return
+      }
       if (e.altKey && /^[1-9]$/.test(e.key)) {
         stop()
         const i = Number(e.key) - 1
