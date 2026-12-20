@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Settings } from '@shared/types'
 import { ToggleGuard } from './toggleGuard'
+import { resourcePath } from './resources'
 
 export type ResolvedTheme = 'dark' | 'light'
 
@@ -67,6 +68,8 @@ export function createMainWindow(opts: { getTheme: () => ResolvedTheme }): Brows
     alwaysOnTop: true,
     skipTaskbar: true,
     backgroundColor: BG[getTheme()],
+    // Linux: window/taskbar icon (Windows takes it from the exe, which electron-builder builds from build/icon.ico)
+    icon: resourcePath('icon.png'),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,

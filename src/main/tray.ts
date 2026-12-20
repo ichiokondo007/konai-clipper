@@ -1,5 +1,5 @@
 import { app, Menu, nativeImage, Tray } from 'electron'
-import { join } from 'node:path'
+import { resourcePath } from './resources'
 import type { Settings } from '@shared/types'
 
 export interface TrayDeps {
@@ -11,10 +11,8 @@ export interface TrayDeps {
 
 /** On GNOME the tray icon needs the AppIndicator/KStatusNotifierItem shell extension to be visible. */
 export function createTray(deps: TrayDeps): { refresh: () => void } {
-  // packaged: electron-builder extraResources puts them at <resources>/resources (outside the asar)
-  const dir = app.isPackaged ? join(process.resourcesPath, 'resources') : join(app.getAppPath(), 'resources')
   // designed icons (scripts/generate-icons.sh): tray.ico on Windows; tray.png (+ tray@2x.png picked up automatically) elsewhere
-  const icon = nativeImage.createFromPath(join(dir, process.platform === 'win32' ? 'tray.ico' : 'tray.png'))
+  const icon = nativeImage.createFromPath(resourcePath(process.platform === 'win32' ? 'tray.ico' : 'tray.png'))
   const tray = new Tray(icon)
   tray.setToolTip('konai-clipper')
   tray.on('click', deps.toggle)
