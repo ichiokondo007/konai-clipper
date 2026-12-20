@@ -22,8 +22,13 @@ afterEach(() => {
 })
 
 const noop = (): void => {}
-const renderCard = (over: Partial<Item>, extra: { onClick?: () => void; onDelete?: () => void } = {}): ReturnType<typeof render> =>
-  render(<Card item={item(over)} selected={false} onClick={extra.onClick ?? noop} onDelete={extra.onDelete ?? noop} />)
+const renderCard = (
+  over: Partial<Item>,
+  extra: { onClick?: () => void; onDelete?: () => void; onCopy?: () => void } = {}
+): ReturnType<typeof render> =>
+  render(
+    <Card item={item(over)} selected={false} onClick={extra.onClick ?? noop} onDelete={extra.onDelete ?? noop} onCopy={extra.onCopy ?? noop} />
+  )
 
 test('card shows title and time, without tags or emoji', () => {
   const { container } = renderCard({})
@@ -74,6 +79,17 @@ test('delete button deletes without selecting the card', () => {
   expect(onClick).not.toHaveBeenCalled()
 })
 
+test('copy button copies without selecting the card', () => {
+  const onClick = vi.fn()
+  const onCopy = vi.fn()
+  renderCard({}, { onClick, onCopy })
+  const btn = screen.getByRole('button', { name: 'コピー' })
+  expect(btn.tabIndex).toBe(-1)
+  fireEvent.click(btn)
+  expect(onCopy).toHaveBeenCalledTimes(1)
+  expect(onClick).not.toHaveBeenCalled()
+})
+
 test('missing file header says 見つかりません and the card is dimmed', () => {
   renderCard({ kind: 'file', category: 'file', title: 'a.txt', filePaths: ['/x/a.txt'], filesMissing: true })
   expect(screen.getByText('見つかりません')).toBeTruthy()
@@ -81,7 +97,7 @@ test('missing file header says 見つかりません and the card is dimmed', ()
 })
 
 test('color card renders swatch with the color', () => {
-  render(<Card item={item({ kind: 'color', text: '#BD93F9', title: '#BD93F9' })} selected={false} onClick={() => {}} onDelete={() => {}} />)
+  render(<Card item={item({ kind: 'color', text: '#BD93F9', title: '#BD93F9' })} selected={false} onClick={() => {}} onDelete={() => {}} onCopy={() => {}} />)
   expect(screen.getByTestId('swatch').style.backgroundColor).toBe('rgb(189, 147, 249)')
 })
 

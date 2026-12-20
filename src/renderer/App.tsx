@@ -240,6 +240,7 @@ export default function App(): React.JSX.Element {
             selectedIndex={selectedIndex}
             onSelect={setSelectedIndex}
             onDelete={deleteItem}
+            onCopy={copyAt}
             columns={columns}
             onContextMenu={(i, e) => {
               e.preventDefault()

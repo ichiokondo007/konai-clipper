@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { Item } from '@shared/types'
 import App from '../../src/renderer/App'
 
@@ -216,7 +216,7 @@ test('re-showing the window while previewing closes it and leaves focus in the s
 })
 
 const img = (): HTMLImageElement => dialog()!.querySelector('img')!
-const button = (name: string): HTMLElement => screen.getByRole('button', { name })
+const button = (name: string): HTMLElement => within(dialog()!).getByRole('button', { name })
 
 test('image preview: + zooms, r rotates, 0 fits; switching item resets the view', async () => {
   items = [
