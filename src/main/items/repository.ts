@@ -1,6 +1,8 @@
 import { existsSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
-import { CATEGORIES, type Category, type CategoryCounts, type Item, type ItemKind, type SearchQuery } from '@shared/types'
+import {
+  CATEGORIES, type Category, type CategoryCounts, type Item, type ItemKind, type SearchQuery, type SnippetUndo
+} from '@shared/types'
 import type { Db } from '../db/connection'
 import { categoryOf } from './category'
 
@@ -11,11 +13,11 @@ interface Row {
   lang: string | null; image_path: string | null; thumb_path: string | null
   width: number | null; height: number | null; file_paths: string | null; content_hash: string
   created_at: number; last_used_at: number; is_snippet: number; is_pinned: number
-  category: string | null
+  category: string | null; folder_id: number | null
 }
 
 const COLS = `id, kind, title, text, html, rtf, lang, image_path, thumb_path, width, height, file_paths,
-  content_hash, created_at, last_used_at, is_snippet, is_pinned, category`
+  content_hash, created_at, last_used_at, is_snippet, is_pinned, category, folder_id`
 
 /** 削除の取り消しを受け付ける時間。これより新しい論理削除行は物理削除しない。 */
 export const UNDO_WINDOW_MS = 60_000
@@ -74,6 +76,61 @@ export class ItemRepository {
     this.db.sqlite.prepare('UPDATE items SET last_used_at = ? WHERE id = ? AND deleted_at IS NULL').run(this.now(), id)
   }
 
+  /** 履歴の項目のピンを切り替える。外すときは最後に使った日時を今にする。同じ状態なら何もしない。 */
+  setPinned(id: number, on: boolean): void {
+    this.db.sqlite
+      .prepare(
+        `UPDATE items SET is_pinned = @on, last_used_at = CASE WHEN @on = 1 THEN last_used_at ELSE @now END
+         WHERE id = @id AND deleted_at IS NULL AND is_snippet = 0 AND is_pinned <> @on`
+      )
+      .run({ id, on: on ? 1 : 0, now: this.now() })
+  }
+
+  /** 履歴の項目をスニペットにする（ピンは外れる）。対象外・区分が無いときは null で何も変えない。 */
+  makeSnippet(id: number, folderId: number | null): SnippetUndo | null {
+    const { sqlite } = this.db
+    return sqlite.transaction((): SnippetUndo | null => {
+      if (folderId !== null && !sqlite.prepare('SELECT 1 FROM folders WHERE id = ?').get(folderId)) return null
+      const row = sqlite
+        .prepare('SELECT is_pinned, last_used_at FROM items WHERE id = ? AND deleted_at IS NULL AND is_snippet = 0')
+        .get(id) as { is_pinned: number; last_used_at: number } | undefined
+      if (!row) return null
+      sqlite.prepare('UPDATE items SET is_snippet = 1, is_pinned = 0, folder_id = ? WHERE id = ?').run(folderId, id)
+      return { id, wasPinned: row.is_pinned === 1, lastUsedAt: row.last_used_at }
+    })()
+  }
+
+  /** makeSnippet の取り消し。まだスニペットのままの未削除行だけ、登録前のピンと日時に戻す。 */
+  undoSnippet(u: SnippetUndo): void {
+    this.db.sqlite
+      .prepare(
+        `UPDATE items SET is_snippet = 0, folder_id = NULL, is_pinned = ?, last_used_at = ?
+         WHERE id = ? AND deleted_at IS NULL AND is_snippet = 1`
+      )
+      .run(u.wasPinned ? 1 : 0, u.lastUsedAt, u.id)
+  }
+
+  /** スニペットを履歴に戻す。最後に使った日時を今にする。 */
+  unsnippet(id: number): void {
+    this.db.sqlite
+      .prepare(
+        'UPDATE items SET is_snippet = 0, folder_id = NULL, last_used_at = ? WHERE id = ? AND deleted_at IS NULL AND is_snippet = 1'
+      )
+      .run(this.now(), id)
+  }
+
+  /** スニペットの区分を変える。対象がスニペットでない・区分が無いときは false。 */
+  moveToFolder(id: number, folderId: number | null): boolean {
+    const { sqlite } = this.db
+    return sqlite.transaction(() => {
+      if (folderId !== null && !sqlite.prepare('SELECT 1 FROM folders WHERE id = ?').get(folderId)) return false
+      const r = sqlite
+        .prepare('UPDATE items SET folder_id = ? WHERE id = ? AND deleted_at IS NULL AND is_snippet = 1')
+        .run(folderId, id)
+      return r.changes > 0
+    })()
+  }
+
   get(id: number): Item | null {
     const row = this.db.sqlite.prepare(`SELECT ${COLS} FROM items WHERE id = ? AND deleted_at IS NULL`).get(id) as Row | undefined
     return row ? this.toItem(row) : null
@@ -102,9 +159,21 @@ export class ItemRepository {
       where.push('category = ?')
       params.push(q.category)
     }
+    if (q.tab === 'snippets' && q.folder !== undefined) {
+      if (q.folder === 'none') {
+        where.push('folder_id IS NULL')
+      } else {
+        where.push(`folder_id IN (WITH RECURSIVE sub(id) AS (
+          SELECT id FROM folders WHERE id = ?
+          UNION ALL SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id
+        ) SELECT id FROM sub)`)
+        params.push(q.folder)
+      }
+    }
     params.push(q.limit)
+    const order = q.tab === 'snippets' ? 'last_used_at DESC, id DESC' : 'is_pinned DESC, last_used_at DESC, id DESC'
     const rows = this.db.sqlite
-      .prepare(`SELECT ${COLS} FROM items WHERE ${where.join(' AND ')} ORDER BY last_used_at DESC, id DESC LIMIT ?`)
+      .prepare(`SELECT ${COLS} FROM items WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ?`)
       .all(...params) as Row[]
     return rows.map((r) => this.toItem(r))
   }
@@ -187,7 +256,7 @@ export class ItemRepository {
       filePaths, filesMissing: filePaths ? filePaths.some((p) => !existsSync(p)) : false,
       contentHash: r.content_hash, createdAt: r.created_at, lastUsedAt: r.last_used_at,
       isSnippet: r.is_snippet === 1, isPinned: r.is_pinned === 1,
-      folderId: null // Task 3 で folder_id 列から読む
+      folderId: r.folder_id
     }
   }
 }

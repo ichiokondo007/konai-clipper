@@ -82,4 +82,18 @@ describe('prune', () => {
     expect(prune(db, NOW, opts)).toEqual([])
     expect(ids()).toEqual([again])
   })
+
+  test('an old item unpinned or removed from snippets survives the next prune', () => {
+    const { db, repo, add } = setup()
+    const a = add('a', NOW - 100 * DAY)
+    const b = add('b', NOW - 100 * DAY)
+    repo.setPinned(a, true)
+    repo.makeSnippet(b, null)
+    add('now', NOW) // 時計を現在に進める
+    repo.setPinned(a, false)
+    repo.unsnippet(b)
+    prune(db, NOW, { maxItems: 10000, maxDays: 90 })
+    expect(repo.get(a)).not.toBeNull()
+    expect(repo.get(b)).not.toBeNull()
+  })
 })

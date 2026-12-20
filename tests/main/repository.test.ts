@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDb } from '../../src/main/db/connection'
 import { ItemRepository, type NewItem } from '../../src/main/items/repository'
+import { FolderRepository } from '../../src/main/items/folders'
 
 const base = (o: Partial<NewItem> = {}): NewItem => ({
   kind: 'text', title: 'hello', text: 'hello', html: null, rtf: null, lang: null,
@@ -269,5 +270,144 @@ describe('ItemRepository', () => {
     const a = repo.upsert(txt('git status'))
     db.sqlite.exec('UPDATE items SET category = NULL')
     expect(repo.get(a.id)!.category).toBe('cli')
+  })
+  describe('pin / snippet / folder', () => {
+    const setup = (start = 1000) => {
+      let t = start
+      const db = openDb(':memory:')
+      const repo = new ItemRepository(db, () => t)
+      const folders = new FolderRepository(db, () => t)
+      const folder = (name: string, parent: number | null = null): number => {
+        const r = folders.create(name, parent)
+        if (!r.ok) throw new Error(r.reason)
+        return r.folder.id
+      }
+      return { repo, folder, setNow: (n: number) => { t = n } }
+    }
+
+    test('history lists pinned items first, each group newest first', () => {
+      const { repo, setNow } = setup()
+      setNow(1000); const a = repo.upsert(txt('a')).id
+      setNow(2000); repo.upsert(txt('b'))
+      setNow(3000); repo.upsert(txt('c'))
+      repo.setPinned(a, true)
+      expect(repo.search(hist()).map((i) => i.title)).toEqual(['a', 'c', 'b'])
+      expect(repo.search({ ...hist(), category: 'text' })[0].title).toBe('a')
+    })
+
+    test('unpinning moves the item to now; pinning twice does not touch lastUsedAt', () => {
+      const { repo, setNow } = setup()
+      const a = repo.upsert(txt('a')).id
+      setNow(2000)
+      repo.setPinned(a, true)
+      setNow(3000)
+      repo.setPinned(a, true)
+      expect(repo.get(a)).toMatchObject({ isPinned: true, lastUsedAt: 1000 })
+      setNow(4000)
+      repo.setPinned(a, false)
+      expect(repo.get(a)).toMatchObject({ isPinned: false, lastUsedAt: 4000 })
+      setNow(5000)
+      repo.setPinned(a, false)
+      expect(repo.get(a)!.lastUsedAt).toBe(4000)
+    })
+
+    test('makeSnippet moves a history item to snippets, clears pin, and undo restores it exactly', () => {
+      const { repo, folder, setNow } = setup()
+      const a = repo.upsert(txt('a')).id
+      const devId = folder('Dev')
+      repo.setPinned(a, true)
+      setNow(5000)
+      const u = repo.makeSnippet(a, devId)
+      expect(u).toEqual({ id: a, wasPinned: true, lastUsedAt: 1000 })
+      expect(repo.search(hist()).map((i) => i.id)).not.toContain(a)
+      expect(repo.search({ ...hist(), tab: 'snippets' })[0]).toMatchObject({ id: a, isPinned: false, folderId: devId })
+      repo.undoSnippet(u!)
+      expect(repo.get(a)).toMatchObject({ isSnippet: false, isPinned: true, folderId: null, lastUsedAt: 1000 })
+    })
+
+    test('makeSnippet rejects snippets, deleted rows and missing folders', () => {
+      const { repo, folder } = setup()
+      const a = repo.upsert(txt('a')).id
+      const b = repo.upsert(txt('b')).id
+      const c = repo.upsert(txt('c')).id
+      const devId = folder('Dev')
+      expect(repo.makeSnippet(a, 9999)).toBeNull()
+      expect(repo.get(a)).toMatchObject({ isSnippet: false, folderId: null })
+      expect(repo.makeSnippet(b, null)).not.toBeNull()
+      expect(repo.makeSnippet(b, devId)).toBeNull()
+      expect(repo.get(b)).toMatchObject({ isSnippet: true, folderId: null })
+      repo.softDelete(c)
+      expect(repo.makeSnippet(c, devId)).toBeNull()
+      expect(repo.makeSnippet(12345, null)).toBeNull()
+    })
+
+    test('undoSnippet after unsnippet or delete does nothing', () => {
+      const { repo, setNow } = setup()
+      const a = repo.upsert(txt('a')).id
+      const b = repo.upsert(txt('b')).id
+      const ua = repo.makeSnippet(a, null)!
+      const ub = repo.makeSnippet(b, null)!
+      setNow(2000)
+      repo.unsnippet(a)
+      repo.setPinned(a, true)
+      repo.undoSnippet(ua)
+      expect(repo.get(a)).toMatchObject({ isSnippet: false, isPinned: true, lastUsedAt: 2000 })
+      repo.softDelete(b)
+      repo.undoSnippet(ub)
+      expect(repo.get(b)).toBeNull()
+      repo.restore(b)
+      expect(repo.get(b)!.isSnippet).toBe(true)
+    })
+
+    test('unsnippet returns the item to the top of history', () => {
+      const { repo, folder, setNow } = setup()
+      const a = repo.upsert(txt('a')).id
+      setNow(2000)
+      repo.upsert(txt('b'))
+      repo.makeSnippet(a, folder('Dev'))
+      setNow(3000)
+      repo.unsnippet(a)
+      expect(repo.get(a)).toMatchObject({ isSnippet: false, folderId: null, lastUsedAt: 3000 })
+      expect(repo.search(hist())[0].id).toBe(a)
+      setNow(4000)
+      repo.unsnippet(a)
+      expect(repo.get(a)!.lastUsedAt).toBe(3000)
+    })
+
+    test('folder filter includes descendants; none means no folder; history ignores folder', () => {
+      const { repo, folder } = setup()
+      const devId = folder('Dev')
+      const sqlId = folder('SQL', devId)
+      const s1 = repo.upsert(txt('s1')).id
+      const s2 = repo.upsert(txt('s2')).id
+      const s3 = repo.upsert(txt('s3')).id
+      const h = repo.upsert(txt('h')).id
+      repo.makeSnippet(s1, devId); repo.makeSnippet(s2, sqlId); repo.makeSnippet(s3, null)
+      const ids = (f: Partial<{ folder: number | 'none' }>) =>
+        repo.search({ ...hist(), tab: 'snippets', ...f }).map((i) => i.id).sort()
+      expect(ids({ folder: devId })).toEqual([s1, s2].sort())
+      expect(ids({ folder: sqlId })).toEqual([s2])
+      expect(ids({ folder: 'none' })).toEqual([s3])
+      expect(ids({})).toEqual([s1, s2, s3].sort())
+      expect(repo.search({ ...hist(), folder: devId }).map((i) => i.id)).toEqual([h])
+      expect(repo.search({ ...hist(), folder: 'none' }).map((i) => i.id)).toEqual([h])
+    })
+
+    test('moveToFolder only for snippets and existing folders', () => {
+      const { repo, folder } = setup()
+      const devId = folder('Dev')
+      const a = repo.upsert(txt('a')).id
+      const b = repo.upsert(txt('b')).id
+      repo.makeSnippet(a, null)
+      expect(repo.moveToFolder(a, devId)).toBe(true)
+      expect(repo.get(a)!.folderId).toBe(devId)
+      expect(repo.moveToFolder(a, null)).toBe(true)
+      expect(repo.get(a)!.folderId).toBeNull()
+      expect(repo.moveToFolder(a, 9999)).toBe(false)
+      expect(repo.moveToFolder(b, devId)).toBe(false)
+      expect(repo.get(b)!.folderId).toBeNull()
+      repo.softDelete(a)
+      expect(repo.moveToFolder(a, devId)).toBe(false)
+    })
   })
 })
