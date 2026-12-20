@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useRef, useState } from 'react'
 import type { Item } from '@shared/types'
 import { Card } from './Card'
+import { ErrorBoundary } from './ErrorBoundary'
 
 export function columnsFor(width: number): 3 | 4 {
   return width >= 1000 ? 4 : 3
@@ -35,7 +36,16 @@ export const CardGrid = forwardRef<HTMLDivElement, CardGridProps>(function CardG
       style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
     >
       {items.map((item, i) => (
-        <Card key={item.id} item={item} selected={i === selectedIndex} onClick={() => onSelect(i)} onContextMenu={(e) => onContextMenu(i, e)} />
+        <ErrorBoundary
+          key={item.id}
+          fallback={
+            <div data-testid="card" onClick={() => onSelect(i)} onContextMenu={(e) => onContextMenu(i, e)} className="truncate rounded-lg border border-border bg-card p-2.5 text-[12.5px] text-muted">
+              {item.title}
+            </div>
+          }
+        >
+          <Card item={item} selected={i === selectedIndex} onClick={() => onSelect(i)} onContextMenu={(e) => onContextMenu(i, e)} />
+        </ErrorBoundary>
       ))}
     </div>
   )

@@ -63,3 +63,13 @@ test('a rowspan to the right survives a row that ends early', () => {
   const html = '<table><tr><td>a</td><td>b</td><td rowspan="3">c</td></tr><tr><td>d</td></tr><tr><td>e</td><td>f</td></tr><tr><td>g</td><td>h</td><td>i</td></tr></table>'
   expect(htmlTableRows(html)).toEqual([['a', 'b', 'c'], ['d', '', ''], ['e', 'f', ''], ['g', 'h', 'i']])
 })
+
+test('a 250k-row html table does not overflow the stack', () => {
+  const html = '<table>' + '<tr><td>a</td><td>b</td></tr>'.repeat(250_000) + '</table>'
+  expect(htmlTableRows(html)!.length).toBe(250_000)
+}, 60_000)
+test('tableOf returns null instead of throwing when parsing blows up', async () => {
+  const mod = await import('../../src/renderer/lib/tableOf')
+  const bad = { id: 1, contentHash: 'h', kind: 'text', text: 'a,b\n1,2', get html(): string { throw new Error('boom') } } as unknown as Item
+  expect(mod.tableOf(bad)).toBeNull()
+})

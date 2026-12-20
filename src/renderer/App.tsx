@@ -110,10 +110,17 @@ export default function App(): React.JSX.Element {
       .finally(reload)
   }
   const convertItem = (item: Item, to: OutputFormat): void => {
-    const table = tableOf(item)
-    if (!table) return showNotice('表として読み取れませんでした')
+    let text: string
+    try {
+      const table = tableOf(item)
+      if (!table) return showNotice('表として読み取れませんでした')
+      text = formatTable(table.rows, to)
+    } catch (err) {
+      console.error('convert failed', err)
+      return showNotice('表として読み取れませんでした')
+    }
     window.clipper
-      .copyText(formatTable(table.rows, to))
+      .copyText(text)
       .then((res) => {
         if (!res.ok) showNotice('表として読み取れませんでした')
       })

@@ -60,7 +60,8 @@ export function htmlTableRows(html: string): string[][] | null {
     while (row.length <= last) { if (pending[row.length] > 0) pending[row.length]--; row.push('') }
     rows.push(row)
   }
-  const n = Math.max(0, ...rows.map((r) => r.length))
+  let n = 0
+  for (const r of rows) if (r.length > n) n = r.length
   if (rows.length < 2 || n < 2) return null
   return rows.map((r) => (r.length < n ? [...r, ...Array<string>(n - r.length).fill('')] : r))
 }

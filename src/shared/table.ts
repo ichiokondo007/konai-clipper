@@ -33,7 +33,8 @@ export function displayWidth(s: string): number {
 const lines = (text: string): string[] => text.split(/\r\n|\r|\n/)
 
 function pad(rows: string[][]): string[][] {
-  const n = Math.max(0, ...rows.map((r) => r.length))
+  let n = 0
+  for (const r of rows) if (r.length > n) n = r.length
   return rows.map((r) => (r.length < n ? [...r, ...Array<string>(n - r.length).fill('')] : r))
 }
 
@@ -172,8 +173,11 @@ export function formatTable(rows: string[][], to: OutputFormat): string {
   }
   const esc = grid.map((r) => r.map((c) => c.replace(/\|/g, '\\|').replace(/\r\n|\r|\n/g, '<br>')))
   const n = esc[0]?.length ?? 0
-  const widths = Array.from({ length: n }, (_, i) => Math.max(3, ...esc.map((r) => displayWidth(r[i]))))
+  const widths = new Array<number>(n).fill(3)
+  for (const r of esc) for (let i = 0; i < n; i++) widths[i] = Math.max(widths[i], displayWidth(r[i]))
   const line = (r: string[]): string => `| ${r.map((c, i) => c + ' '.repeat(widths[i] - displayWidth(c))).join(' | ')} |`
   const sep = widths.map((w) => '-'.repeat(w))
-  return [line(esc[0] ?? []), line(sep), ...esc.slice(1).map(line)].join('\n')
+  const out = [line(esc[0] ?? []), line(sep)]
+  for (let i = 1; i < esc.length; i++) out.push(line(esc[i]))
+  return out.join('\n')
 }

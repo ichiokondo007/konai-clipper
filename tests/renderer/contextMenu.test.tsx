@@ -216,3 +216,14 @@ test('moving to another row closes the submenu after a short delay, unless the p
     vi.useRealTimers()
   }
 })
+
+test('one card that throws while rendering does not blank the app', async () => {
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const bad = item(9, { title: 'bad-card' })
+  Object.defineProperty(bad, 'text', { get() { throw new Error('boom') } })
+  items = [item(1), bad, item(3)]
+  render(<App />)
+  expect(await screen.findByText('bad-card')).toBeTruthy()
+  expect(screen.getAllByTestId('card')).toHaveLength(3)
+  err.mockRestore()
+})

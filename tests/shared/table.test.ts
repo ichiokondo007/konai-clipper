@@ -92,3 +92,14 @@ test('emoji count as width 2', () => {
   expect(displayWidth('✅')).toBe(2)
   expect(displayWidth('🚀')).toBe(2)
 })
+
+// ---- large inputs (no argument spreads over row arrays) ----
+test('250k-row markdown parses without overflowing the stack', () => {
+  const body = Array.from({ length: 250_000 }, (_, i) => `| ${i} | x |`).join('\n')
+  const t = parseTextTable('| a | b |\n|---|---|\n' + body)
+  expect(t!.rows.length).toBe(250_001)
+})
+test('formatTable handles 250k rows in every format', () => {
+  const rows = Array.from({ length: 250_000 }, (_, i) => [String(i), 'x'])
+  for (const f of ['markdown', 'csv', 'tsv'] as const) expect(() => formatTable(rows, f)).not.toThrow()
+})
