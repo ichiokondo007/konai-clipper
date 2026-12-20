@@ -72,7 +72,7 @@ function Body({ item }: { item: Item }): React.JSX.Element {
 }
 
 export function Card({ item, selected, onClick, onContextMenu }: CardProps): React.JSX.Element {
-  const isTable = useMemo(() => tableOf(item) !== null, [item])
+  const isTable = useMemo(() => tableOf(item, { forMark: true }) !== null, [item])
   return (
     <div
       data-testid="card"

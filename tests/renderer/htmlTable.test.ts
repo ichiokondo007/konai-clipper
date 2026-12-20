@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import type { Item } from '../../src/shared/types'
 import { htmlTableRows } from '../../src/renderer/lib/htmlTable'
 import { tableOf } from '../../src/renderer/lib/tableOf'
@@ -36,12 +36,12 @@ test('scripts in the html are not executed', () => {
   expect(w.__x).toBeUndefined()
 })
 test('tableOf prefers html over text', () => {
-  const item = { kind: 'text', text: 'A\tB\n1\t2', html: '<table><tr><td>X</td><td>Y</td></tr><tr><td>1</td><td>2</td></tr></table>' } as Item
+  const item = { id: 301, contentHash: 'x', kind: 'text', text: 'A\tB\n1\t2', html: '<table><tr><td>X</td><td>Y</td></tr><tr><td>1</td><td>2</td></tr></table>' } as Item
   expect(tableOf(item)).toEqual({ format: 'html', rows: [['X', 'Y'], ['1', '2']] })
 })
 test('tableOf falls back to text and ignores non-text kinds', () => {
-  expect(tableOf({ kind: 'text', text: 'A\tB\n1\t2', html: null } as Item)!.format).toBe('tsv')
-  expect(tableOf({ kind: 'url', text: 'https://a,b', html: null } as Item)).toBeNull()
+  expect(tableOf({ id: 302, contentHash: 'x', kind: 'text', text: 'A\tB\n1\t2', html: null } as Item)!.format).toBe('tsv')
+  expect(tableOf({ id: 303, contentHash: 'x', kind: 'url', text: 'https://a,b', html: null } as Item)).toBeNull()
 })
 
 const wrap = (cell: string): string => `<table><tr><td>${cell}</td><td>z</td></tr><tr><td>1</td><td>2</td></tr></table>`
@@ -70,6 +70,34 @@ test('a 250k-row html table does not overflow the stack', () => {
 }, 60_000)
 test('tableOf returns null instead of throwing when parsing blows up', async () => {
   const mod = await import('../../src/renderer/lib/tableOf')
-  const bad = { id: 1, contentHash: 'h', kind: 'text', text: 'a,b\n1,2', get html(): string { throw new Error('boom') } } as unknown as Item
+  const bad = { id: 304, contentHash: 'h', kind: 'text', text: 'a,b\n1,2', get html(): string { throw new Error('boom') } } as unknown as Item
   expect(mod.tableOf(bad)).toBeNull()
+})
+
+function textItem(over: Partial<Item>): Item {
+  return {
+    id: 100, kind: 'text', title: 't', text: 'a\tb\n1\t2', html: null, rtf: null, lang: null,
+    imagePath: null, thumbPath: null, width: null, height: null, filePaths: null, filesMissing: false,
+    contentHash: 'c', createdAt: 0, lastUsedAt: 0, isSnippet: false, isPinned: false, ...over
+  }
+}
+test('tableOf does not re-parse the same id:contentHash', () => {
+  const html = '<table><tr><td>a</td><td>b</td></tr><tr><td>1</td><td>2</td></tr></table>'
+  const spy = vi.spyOn(DOMParser.prototype, 'parseFromString')
+  expect(tableOf(textItem({ id: 201, html }))!.format).toBe('html')
+  expect(tableOf({ ...textItem({ id: 201, html }) })!.format).toBe('html') // fresh object, same id:hash
+  expect(spy).toHaveBeenCalledTimes(1)
+  spy.mockRestore()
+})
+test('html without <table is not handed to DOMParser', () => {
+  const spy = vi.spyOn(DOMParser.prototype, 'parseFromString')
+  expect(tableOf(textItem({ id: 202, html: '<p>hi</p>', text: 'plain' }))).toBeNull()
+  expect(spy).not.toHaveBeenCalled()
+  spy.mockRestore()
+})
+test('content over 256 KB gets no mark, but the menu still parses it', () => {
+  const big = 'a\tb\n' + '1\t2\n'.repeat(100_000) // ~400 KB
+  const it = textItem({ id: 203, text: big })
+  expect(tableOf(it, { forMark: true })).toBeNull()
+  expect(tableOf(it)!.format).toBe('tsv')
 })

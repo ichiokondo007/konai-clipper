@@ -45,7 +45,7 @@ test('color card renders swatch with the color', () => {
 })
 
 test('table card shows the 表 mark; plain text card does not', () => {
-  const { unmount } = render(<Card item={item({ text: 'A\tB\n1\t2', title: 'A B' })} selected={false} onClick={() => {}} />)
+  const { unmount } = render(<Card item={item({ text: 'A\tB\n1\t2', title: 'A B', contentHash: 'tbl' })} selected={false} onClick={() => {}} />)
   expect(screen.getByText('表')).toBeTruthy()
   unmount()
   render(<Card item={item({})} selected={false} onClick={() => {}} />)
