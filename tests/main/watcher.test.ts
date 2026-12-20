@@ -302,7 +302,7 @@ describe('writeItem', () => {
   const base: Item = {
     id: 1, kind: 'text', category: 'text', title: 't', text: null, html: null, rtf: null, lang: null, imagePath: null, thumbPath: null,
     width: null, height: null, filePaths: null, filesMissing: false, contentHash: 'h', createdAt: 0, lastUsedAt: 0,
-    isSnippet: false, isPinned: false
+    isSnippet: false, isPinned: false, folderId: null
   }
 
   test('text with html and rtf writes all three', async () => {

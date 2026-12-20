@@ -4,7 +4,7 @@ import { CATEGORIES, type Category, type CategoryCounts, type Item, type ItemKin
 import type { Db } from '../db/connection'
 import { categoryOf } from './category'
 
-export type NewItem = Omit<Item, 'id' | 'createdAt' | 'lastUsedAt' | 'isSnippet' | 'isPinned' | 'filesMissing' | 'category'>
+export type NewItem = Omit<Item, 'id' | 'createdAt' | 'lastUsedAt' | 'isSnippet' | 'isPinned' | 'folderId' | 'filesMissing' | 'category'>
 
 interface Row {
   id: number; kind: string; title: string; text: string | null; html: string | null; rtf: string | null
@@ -186,7 +186,8 @@ export class ItemRepository {
       imagePath: r.image_path, thumbPath: r.thumb_path, width: r.width, height: r.height,
       filePaths, filesMissing: filePaths ? filePaths.some((p) => !existsSync(p)) : false,
       contentHash: r.content_hash, createdAt: r.created_at, lastUsedAt: r.last_used_at,
-      isSnippet: r.is_snippet === 1, isPinned: r.is_pinned === 1
+      isSnippet: r.is_snippet === 1, isPinned: r.is_pinned === 1,
+      folderId: null // Task 3 で folder_id 列から読む
     }
   }
 }

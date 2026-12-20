@@ -24,9 +24,17 @@ export interface Item {
   lastUsedAt: number            // epoch ms。並び順はこれの降順
   isSnippet: boolean
   isPinned: boolean
+  folderId: number | null       // スニペットの区分。履歴・区分なしは null
 }
 
-export interface SearchQuery { text: string; tab: 'history' | 'snippets'; limit: number; category?: Category } // category 未指定 = すべて
+export interface Folder { id: number; parentId: number | null; name: string }
+export type FolderFilter = number | 'none'            // 区分の id（下の階層を含む）/ 区分なし
+export interface FolderCounts { byFolder: Record<number, number>; none: number } // 直下のスニペット数（削除済みを除く）
+export type FolderError = 'invalid' | 'duplicate' | 'depth' | 'missing'
+export type FolderResult = { ok: true; folder: Folder } | { ok: false; reason: FolderError }
+export interface SnippetUndo { id: number; wasPinned: boolean; lastUsedAt: number }
+
+export interface SearchQuery { text: string; tab: 'history' | 'snippets'; limit: number; category?: Category; folder?: FolderFilter } // category 未指定 = すべて。folder は tab が 'snippets' のときだけ効く
 
 export interface WindowBounds { x: number; y: number; width: number; height: number }
 

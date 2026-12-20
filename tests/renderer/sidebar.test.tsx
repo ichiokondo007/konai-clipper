@@ -7,7 +7,7 @@ function item(id: number, category: Category): Item {
   return {
     id, kind: 'text', category, title: `item-${id}`, text: `item-${id}`, html: null, rtf: null, lang: null,
     imagePath: null, thumbPath: null, width: null, height: null, filePaths: null, filesMissing: false,
-    contentHash: `h${id}`, createdAt: Date.now(), lastUsedAt: Date.now(), isSnippet: false, isPinned: false
+    contentHash: `h${id}`, createdAt: Date.now(), lastUsedAt: Date.now(), isSnippet: false, isPinned: false, folderId: null
   }
 }
 
