@@ -79,7 +79,7 @@ describe('lazy uiohook', () => {
 
 describe('hotkeyPlan', () => {
   const s = (hotkeyMode: Settings['hotkeyMode']): Settings =>
-    ({ theme: 'system', hotkeyMode, accelerator: 'CommandOrControl+Shift+V', maxItems: 1, maxDays: 1, paused: false, autostart: true })
+    ({ theme: 'system', hotkeyMode, accelerator: 'CommandOrControl+Shift+V', maxItems: 1, maxDays: 1, paused: false, autostart: true, windowBounds: null, sidebarOpen: true, infoOpen: true })
   test('wayland registers nothing in either mode', () => {
     expect(hotkeyPlan(s('double-shift'), { XDG_SESSION_TYPE: 'wayland' }, 'linux')).toBe('none')
     expect(hotkeyPlan(s('accelerator'), { XDG_SESSION_TYPE: 'wayland' }, 'linux')).toBe('none')

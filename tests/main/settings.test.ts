@@ -2,7 +2,7 @@ import { describe, test, expect } from 'vitest'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DEFAULT_SETTINGS, loadSettings, saveSettings } from '../../src/main/settings'
+import { DEFAULT_SETTINGS, loadSettings, saveSettings, trySaveSettings } from '../../src/main/settings'
 
 const tmp = (): string => join(mkdtempSync(join(tmpdir(), 'settings-')), 'settings.json')
 const withJson = (v: unknown): string => {
@@ -15,7 +15,8 @@ describe('settings', () => {
   test('loadSettings returns defaults when file is missing', () => {
     expect(loadSettings(tmp())).toEqual({
       theme: 'system', hotkeyMode: 'double-shift', accelerator: 'CommandOrControl+Shift+V',
-      maxItems: 10000, maxDays: 90, paused: false, autostart: true
+      maxItems: 10000, maxDays: 90, paused: false, autostart: true,
+      windowBounds: null, sidebarOpen: true, infoOpen: true
     })
   })
 
@@ -50,6 +51,23 @@ describe('settings', () => {
     expect([s.paused, s.autostart]).toEqual([false, true])
   })
 
+  test('windowBounds: finite numbers with width/height >= 1, otherwise null', () => {
+    const b = { x: 10, y: 20, width: 800, height: 500 }
+    expect(loadSettings(withJson({ windowBounds: b })).windowBounds).toEqual(b)
+    expect(loadSettings(withJson({ windowBounds: { x: -50, y: -5, width: 1, height: 1 } })).windowBounds).toEqual({ x: -50, y: -5, width: 1, height: 1 })
+    for (const bad of [
+      { ...b, x: 'a' }, { x: 1, y: 2, width: 0, height: 5 }, { x: 1, y: 2, width: 5, height: 0 },
+      { x: 1, y: 2, width: 5 }, { x: null, y: 2, width: 5, height: 5 }, [10, 20, 800, 500], 'x', 5, null
+    ])
+      expect(loadSettings(withJson({ windowBounds: bad })).windowBounds).toBeNull()
+  })
+
+  test('sidebarOpen / infoOpen default true; non-boolean falls back', () => {
+    expect(loadSettings(withJson({ sidebarOpen: false, infoOpen: false }))).toMatchObject({ sidebarOpen: false, infoOpen: false })
+    const s = loadSettings(withJson({ sidebarOpen: 'no', infoOpen: 0 }))
+    expect([s.sidebarOpen, s.infoOpen]).toEqual([true, true])
+  })
+
   test('saveSettings then loadSettings round-trips (creates parent dir)', () => {
     const f = join(mkdtempSync(join(tmpdir(), 'settings-')), 'sub', 'settings.json')
     const s = { ...DEFAULT_SETTINGS, theme: 'light' as const, paused: true, maxItems: 5 }
@@ -62,5 +80,19 @@ describe('settings', () => {
     saveSettings(f, { ...DEFAULT_SETTINGS, theme: 'light' })
     expect(existsSync(`${f}.tmp`)).toBe(false)
     expect(JSON.parse(readFileSync(f, 'utf8')).theme).toBe('light')
+  })
+
+  test('trySaveSettings reports a failed write instead of throwing', () => {
+    const blocker = tmp()
+    writeFileSync(blocker, 'not a directory')
+    const errors: unknown[] = []
+    expect(trySaveSettings(join(blocker, 'settings.json'), DEFAULT_SETTINGS, (e) => errors.push(e))).toBe(false)
+    expect(errors).toHaveLength(1)
+  })
+
+  test('trySaveSettings writes the file when it can', () => {
+    const f = tmp()
+    expect(trySaveSettings(f, { ...DEFAULT_SETTINGS, theme: 'dark' }, () => {})).toBe(true)
+    expect(loadSettings(f).theme).toBe('dark')
   })
 })

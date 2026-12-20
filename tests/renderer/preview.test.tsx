@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { Item } from '@shared/types'
 import App from '../../src/renderer/App'
 
 function item(id: number, over: Partial<Item> = {}): Item {
   return {
-    id, kind: 'text', title: `item-${id}`, text: `item-${id}`, html: null, rtf: null, lang: null,
+    id, kind: 'text', category: 'text', title: `item-${id}`, text: `item-${id}`, html: null, rtf: null, lang: null,
     imagePath: null, thumbPath: null, width: null, height: null, filePaths: null, filesMissing: false,
     contentHash: `h${id}`, createdAt: Date.now(), lastUsedAt: Date.now(), isSnippet: false, isPinned: false,
     ...over
@@ -26,7 +26,14 @@ beforeEach(() => {
     fileUrl: (p: string) => `url:${p}`,
     onShown: vi.fn(() => () => {}),
     onItemsChanged: vi.fn(() => () => {}),
-    onThemeChanged: vi.fn(() => () => {})
+    onThemeChanged: vi.fn(() => () => {}),
+    isPinned: vi.fn(async () => false),
+    setPinned: vi.fn(async (on: boolean) => on),
+    resizeBy: vi.fn(async () => {}),
+    countByCategory: vi.fn(async () => ({ all: 0, text: 0, cli: 0, url: 0, notion: 0, file: 0, folder: 0, image: 0, other: 0 })),
+    updateUi: vi.fn(async () => {}),
+    getSettings: vi.fn(async () => ({ sidebarOpen: true, infoOpen: true })),
+    saveImage: vi.fn(async () => ({ ok: true }))
   }
   vi.stubGlobal('clipper', api)
 })
@@ -154,7 +161,11 @@ test('clicking inside the panel then closing with Esc keeps Space working', asyn
 test('the overlay has no focusable controls', async () => {
   const grid = await toGrid(await setup())
   fireEvent.keyDown(grid, { key: ' ' })
-  expect(dialog()!.querySelectorAll('button, a, input, [tabindex]').length).toBe(0)
+  // ボタンはあるが Tab で辿れない（tabIndex=-1）。それ以外のフォーカスできる要素は無い
+  expect(dialog()!.querySelectorAll('a, input, select, textarea, [tabindex]:not([tabindex="-1"])').length).toBe(0)
+  const buttons = [...dialog()!.querySelectorAll('button')]
+  expect(buttons.length).toBeGreaterThan(0)
+  for (const b of buttons) expect(b.getAttribute('tabindex')).toBe('-1')
   expect(dialog()!.getAttribute('aria-modal')).toBe('true')
 })
 
@@ -202,4 +213,148 @@ test('re-showing the window while previewing closes it and leaves focus in the s
   act(() => shown())
   expect(dialog()).toBeNull()
   await waitFor(() => expect(document.activeElement).toBe(search))
+})
+
+const img = (): HTMLImageElement => dialog()!.querySelector('img')!
+const button = (name: string): HTMLElement => within(dialog()!).getByRole('button', { name })
+
+test('image preview: + zooms, r rotates, 0 fits; switching item resets the view', async () => {
+  items = [
+    item(1, { kind: 'image', category: 'image', title: 'a', text: null, imagePath: '/d/a.png' }),
+    item(2, { kind: 'image', category: 'image', title: 'b', text: null, imagePath: '/d/b.png' })
+  ]
+  const grid = await toGrid(await setup())
+  fireEvent.keyDown(grid, { key: ' ' })
+  expect(button('全体表示').getAttribute('aria-pressed')).toBe('true')
+  expect(img().style.transform).toContain('rotate(0deg) scale(1)')
+  fireEvent.keyDown(grid, { key: '+' })
+  expect(img().style.transform).toContain('scale(1.5)')
+  expect(button('全体表示').getAttribute('aria-pressed')).toBe('false')
+  fireEvent.keyDown(grid, { key: '=' })
+  expect(img().style.transform).toContain('scale(2)')
+  fireEvent.keyDown(grid, { key: '-' })
+  expect(img().style.transform).toContain('scale(1.5)')
+  fireEvent.keyDown(grid, { key: '+', isComposing: true }) // IME 変換中は無視
+  expect(img().style.transform).toContain('scale(1.5)')
+  fireEvent.keyDown(grid, { key: 'r' })
+  expect(img().style.transform).toContain('rotate(90deg)')
+  fireEvent.keyDown(grid, { key: '0' })
+  expect(button('全体表示').getAttribute('aria-pressed')).toBe('true')
+  expect(img().style.transform).toContain('rotate(90deg) scale(1)')
+  fireEvent.click(button('拡大'))
+  fireEvent.click(button('回転'))
+  expect(img().style.transform).toContain('rotate(180deg) scale(1.5)')
+  fireEvent.keyDown(grid, { key: 'ArrowRight' })
+  expect(img().getAttribute('src')).toBe('url:/d/b.png')
+  expect(img().style.transform).toContain('translate(0px, 0px) rotate(0deg) scale(1)')
+  expect(button('全体表示').getAttribute('aria-pressed')).toBe('true')
+})
+
+test('zoom keys do nothing for text, and the side arrows step between items', async () => {
+  const grid = await toGrid(await setup())
+  fireEvent.keyDown(grid, { key: ' ' })
+  fireEvent.keyDown(grid, { key: '+' })
+  expect(dialog()!.querySelector('img')).toBeNull()
+  expect(screen.queryByRole('button', { name: '拡大' })).toBeNull()
+  expect(button('前へ').getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(button('前へ'))
+  expect(dialog()!.textContent).toContain('item-1')
+  fireEvent.click(button('次へ'))
+  expect(dialog()!.textContent).toContain('item-2')
+  fireEvent.click(button('次へ'))
+  expect(button('次へ').getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(button('閉じる'))
+  expect(dialog()).toBeNull()
+})
+
+test('INFO pane toggles with i and the button, and persists via updateUi', async () => {
+  const grid = await toGrid(await setup())
+  fireEvent.keyDown(grid, { key: ' ' })
+  expect(screen.getByTestId('preview-info')).not.toBeNull()
+  fireEvent.keyDown(grid, { key: 'i' })
+  expect(screen.queryByTestId('preview-info')).toBeNull()
+  expect(api.updateUi).toHaveBeenLastCalledWith({ infoOpen: false })
+  fireEvent.click(button('INFO'))
+  expect(screen.getByTestId('preview-info')).not.toBeNull()
+  expect(api.updateUi).toHaveBeenLastCalledWith({ infoOpen: true })
+  // 閉じて開き直しても開閉状態は保たれる
+  fireEvent.keyDown(grid, { key: 'i' })
+  fireEvent.keyDown(grid, { key: 'Escape' })
+  fireEvent.keyDown(grid, { key: ' ' })
+  expect(screen.queryByTestId('preview-info')).toBeNull()
+})
+
+test('INFO starts closed when the saved setting says so', async () => {
+  api.getSettings = vi.fn(async () => ({ sidebarOpen: true, infoOpen: false }))
+  const grid = await toGrid(await setup())
+  await waitFor(() => expect(api.getSettings).toHaveBeenCalled())
+  await act(async () => {})
+  fireEvent.keyDown(grid, { key: ' ' })
+  expect(screen.queryByTestId('preview-info')).toBeNull()
+})
+
+test('INFO shows created/last used time and file paths', async () => {
+  items = [
+    item(1, { text: 'ab\ncd', title: 'ab', createdAt: new Date(2026, 11, 20, 9, 5).getTime(), lastUsedAt: new Date(2026, 11, 21, 18, 30).getTime() }),
+    item(2, { kind: 'file', category: 'file', title: 'f', text: null, filePaths: ['/a/x.txt', '/a/y.txt'] }),
+    item(3, { kind: 'image', category: 'image', title: 'i', text: null, imagePath: '/d/i.png', width: 640, height: 480 })
+  ]
+  const grid = await toGrid(await setup())
+  fireEvent.keyDown(grid, { key: ' ' })
+  const info = (): string => screen.getByTestId('preview-info').textContent!
+  expect(info()).toContain('テキスト')
+  expect(info()).toContain('5 文字')
+  expect(info()).toContain('2 行')
+  expect(info()).toContain('2026/12/20 09:05')
+  expect(info()).toContain('2026/12/21 18:30')
+  fireEvent.keyDown(grid, { key: 'ArrowRight' })
+  expect(info()).toContain('ファイル')
+  expect(info()).toContain('2 件')
+  expect(info()).toContain('/a/x.txt')
+  expect(info()).toContain('/a/y.txt')
+  expect(info()).not.toContain('行数')
+  fireEvent.keyDown(grid, { key: 'ArrowRight' })
+  expect(info()).toContain('画像')
+  expect(info()).toContain('640×480')
+  expect(info()).toContain('PNG')
+})
+
+test('save button only for images; failed save shows a toast and keeps the window', async () => {
+  items = [item(1, { kind: 'image', category: 'image', title: 'a', text: null, imagePath: '/d/a.png' }), item(2)]
+  api.saveImage = vi.fn(async () => ({ ok: false }))
+  const grid = await toGrid(await setup())
+  fireEvent.keyDown(grid, { key: ' ' })
+  fireEvent.click(button('保存'))
+  expect(api.saveImage).toHaveBeenCalledWith(1)
+  await screen.findByText('保存できませんでした')
+  expect(api.hideWindow).not.toHaveBeenCalled()
+  expect(dialog()).not.toBeNull()
+  fireEvent.keyDown(grid, { key: 'ArrowRight' })
+  expect(screen.queryByRole('button', { name: '保存' })).toBeNull()
+  fireEvent.click(button('コピー'))
+  expect(api.copyItem).toHaveBeenCalledWith(2)
+})
+
+test('canceled save shows nothing', async () => {
+  items = [item(1, { kind: 'image', category: 'image', title: 'a', text: null, imagePath: '/d/a.png' })]
+  api.saveImage = vi.fn(async () => ({ ok: false, canceled: true }))
+  const grid = await toGrid(await setup())
+  fireEvent.keyDown(grid, { key: ' ' })
+  fireEvent.click(button('保存'))
+  await waitFor(() => expect(api.saveImage).toHaveBeenCalled())
+  await act(async () => {})
+  expect(screen.queryByText('保存できませんでした')).toBeNull()
+  expect(dialog()).not.toBeNull()
+})
+
+test('image file preview shows the thumbnail with zoom tools but no save button', async () => {
+  items = [item(1, { kind: 'file', category: 'image', title: 'pic', text: null, thumbPath: '/d/t.png', filePaths: ['/p/pic.jpg'] })]
+  const grid = await toGrid(await setup())
+  fireEvent.keyDown(grid, { key: ' ' })
+  expect(img().getAttribute('src')).toBe('url:/d/t.png')
+  expect(button('拡大')).not.toBeNull()
+  expect(screen.queryByRole('button', { name: '保存' })).toBeNull()
+  expect(screen.getByTestId('preview-info').textContent).toContain('/p/pic.jpg')
+  fireEvent.keyDown(grid, { key: '+' })
+  expect(img().style.transform).toContain('scale(1.5)')
 })

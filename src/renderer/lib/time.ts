@@ -10,3 +10,10 @@ export function relativeTime(ms: number, now: number): string {
   const d = new Date(ms)
   return `${d.getMonth() + 1}月${d.getDate()}日`
 }
+
+/** `YYYY/MM/DD HH:mm`（ローカル時刻） */
+export function dateTime(ms: number): string {
+  const d = new Date(ms)
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}

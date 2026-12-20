@@ -6,7 +6,7 @@ import App from '../../src/renderer/App'
 
 function item(id: number, over: Partial<Item> = {}): Item {
   return {
-    id, kind: 'text', title: `item-${id}`, text: `item-${id}`, html: null, rtf: null, lang: null,
+    id, kind: 'text', category: 'text', title: `item-${id}`, text: `item-${id}`, html: null, rtf: null, lang: null,
     imagePath: null, thumbPath: null, width: null, height: null, filePaths: null, filesMissing: false,
     contentHash: `h${id}`, createdAt: Date.now(), lastUsedAt: Date.now(), isSnippet: false, isPinned: false,
     ...over
@@ -28,7 +28,13 @@ beforeEach(() => {
     fileUrl: (p: string) => `url:${p}`,
     onShown: vi.fn(() => () => {}),
     onItemsChanged: vi.fn(() => () => {}),
-    onThemeChanged: vi.fn(() => () => {})
+    onThemeChanged: vi.fn(() => () => {}),
+    isPinned: vi.fn(async () => false),
+    setPinned: vi.fn(async (on: boolean) => on),
+    resizeBy: vi.fn(async () => {}),
+    countByCategory: vi.fn(async () => ({ all: 0, text: 0, cli: 0, url: 0, notion: 0, file: 0, folder: 0, image: 0, other: 0 })),
+    updateUi: vi.fn(async () => {}),
+    getSettings: vi.fn(async () => ({ sidebarOpen: true }))
   }
   vi.stubGlobal('clipper', api)
 })

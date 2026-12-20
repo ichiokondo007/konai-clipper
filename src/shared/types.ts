@@ -1,8 +1,13 @@
 export type ItemKind = 'text' | 'code' | 'url' | 'color' | 'image' | 'file'
 
+export type Category = 'text' | 'cli' | 'url' | 'notion' | 'file' | 'folder' | 'image' | 'other'
+export const CATEGORIES: readonly Category[] = ['text', 'cli', 'url', 'notion', 'file', 'folder', 'image', 'other']
+export type CategoryCounts = Record<Category | 'all', number>
+
 export interface Item {
   id: number
   kind: ItemKind
+  category: Category            // 表示用の種別。保存時に決まる
   title: string                 // 表示用 1 行
   text: string | null           // プレーンテキスト（text/code/url/color）
   html: string | null
@@ -21,7 +26,9 @@ export interface Item {
   isPinned: boolean
 }
 
-export interface SearchQuery { text: string; tab: 'history' | 'snippets'; limit: number }
+export interface SearchQuery { text: string; tab: 'history' | 'snippets'; limit: number; category?: Category } // category 未指定 = すべて
+
+export interface WindowBounds { x: number; y: number; width: number; height: number }
 
 export type ThemeSetting = 'system' | 'dark' | 'light'
 export interface Settings {
@@ -32,7 +39,12 @@ export interface Settings {
   maxDays: number                      // 既定 90
   paused: boolean                      // 既定 false
   autostart: boolean                   // 既定 true
+  windowBounds: WindowBounds | null    // 既定 null（保存された位置・サイズ）
+  sidebarOpen: boolean                 // 既定 true
+  infoOpen: boolean                    // 既定 true
 }
+
+export type UiPatch = Partial<Pick<Settings, 'sidebarOpen' | 'infoOpen'>>
 
 /** ok=false: 何も書き込めなかった（元ファイルが無い等）。ウィンドウは閉じず、並び順も変えない */
 export interface CopyResult { ok: boolean; reason?: 'write' | 'invalid' } // write: 書き込めなかった / invalid: 入力が不正（空・大きすぎ）
@@ -43,8 +55,14 @@ export interface ClipperApi {
   copyText(text: string): Promise<CopyResult>  // 変換結果をテキスト項目として保存 → コピー → ウィンドウを閉じる
   deleteItem(id: number): Promise<void>        // 論理削除
   restoreItem(id: number): Promise<void>       // 削除の取り消し
+  countByCategory(tab: 'history' | 'snippets'): Promise<CategoryCounts>
+  updateUi(patch: UiPatch): Promise<void>      // サイドバー・INFO の開閉を保存
   hideWindow(): Promise<void>
+  setPinned(on: boolean): Promise<boolean>     // 固定表示の切り替え。設定後の値を返す（再起動でオフ）
+  isPinned(): Promise<boolean>
+  resizeBy(dx: number, dy: number): Promise<void> // サイズ変更グリップ。最小サイズで止まる
   getSettings(): Promise<Settings>
+  saveImage(id: number): Promise<{ ok: boolean; canceled?: boolean }> // 画像を名前を付けて保存。ウィンドウは閉じない
   fileUrl(path: string): string                // 画像表示用 'clip-file://' URL
   onItemsChanged(cb: () => void): () => void   // 解除関数を返す
   onShown(cb: () => void): () => void          // ウィンドウ表示のたび（検索欄リセット用）

@@ -1,5 +1,7 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, nativeTheme } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, nativeTheme } from 'electron'
 import { appendFileSync, mkdirSync } from 'node:fs'
+import { copyFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { Settings } from '@shared/types'
 import { needsX11Relaunch, parseArgs, relaunchSpec } from './args'
 import { createLaunchQueue } from './secondInstance'
@@ -19,9 +21,23 @@ import { ItemRepository } from './items/repository'
 import { prune } from './items/retention'
 import { dataPaths } from './paths'
 import { registerClipProtocol, registerClipScheme } from './protocol'
-import { loadSettings, saveSettings } from './settings'
+import { loadSettings, trySaveSettings } from './settings'
 import { createTray } from './tray'
-import { applyTheme, createMainWindow, hideWindow, resolveTheme, sendToWindow, showWindow, toggleWindow, toggleWindowFromTray } from './window'
+import {
+  applyTheme,
+  createMainWindow,
+  getWindow,
+  hideWindow,
+  isPinned,
+  resizeBy,
+  resolveTheme,
+  sendToWindow,
+  setPinned,
+  showWindow,
+  suppressBlurHide,
+  toggleWindow,
+  toggleWindowFromTray
+} from './window'
 
 // KONAI_DEBUG=<file>: append lifecycle events to that file (stdout is detached after the x11 relaunch)
 const debugFile = process.env['KONAI_DEBUG']
@@ -34,6 +50,7 @@ const debug = (...a: unknown[]): void => {
   }
 }
 const HOUR_MS = 3_600_000
+const TRAY_KEYS: (keyof Settings)[] = ['theme', 'hotkeyMode', 'accelerator', 'paused', 'autostart']
 
 registerClipScheme() // must run before app ready
 const launches = createLaunchQueue<string[]>()
@@ -74,14 +91,74 @@ function start(): void {
   })
   watcher.start()
 
-  createMainWindow({ getTheme: () => resolveTheme(settings.theme, nativeTheme.shouldUseDarkColors) })
+  // tray・IPC・ウィンドウ（位置の保存）から共用。値が変わらないキーでは副作用を起こさない
+  const updateSettings = (patch: Partial<Settings>): void => {
+    const prev = settings
+    const next = { ...settings, ...patch }
+    const changed = (Object.keys(patch) as (keyof Settings)[]).filter((k) => JSON.stringify(prev[k]) !== JSON.stringify(next[k]))
+    if (changed.length === 0) return
+    settings = next
+    trySaveSettings(paths.settings, settings, (err) => debug('save settings failed', err)) // keep the in-memory value
+    if (changed.includes('theme')) applyTheme()
+    if (changed.includes('autostart')) applyAutostart()
+    if (changed.some((k) => TRAY_KEYS.includes(k))) tray.refresh()
+    onSettingsChanged(settings, prev)
+  }
+
+  createMainWindow({
+    getTheme: () => resolveTheme(settings.theme, nativeTheme.shouldUseDarkColors),
+    getSavedBounds: () => settings.windowBounds,
+    saveBounds: (b) => updateSettings({ windowBounds: b }) // not a TRAY_KEY: the tray is not rebuilt
+  })
+  // 既存行の種別を 1 バッチずつ埋める（起動を止めない）
+  const backfill = (filled: number): void => {
+    setImmediate(() => {
+      try {
+        const n = repo.backfillCategories()
+        if (n > 0) return backfill(filled + n)
+        if (filled > 0) notifyChanged()
+      } catch (err) {
+        debug('backfill failed', err)
+      }
+    })
+  }
+  backfill(0)
+  // 画像の保存。ダイアログでフォーカスが外れてもウィンドウを閉じない
+  const saveImageAs = async (srcPath: string, defaultName: string): Promise<'saved' | 'canceled' | 'failed'> => {
+    try {
+      let dir: string
+      try {
+        dir = app.getPath('pictures')
+      } catch {
+        dir = app.getPath('home')
+      }
+      const opts: Electron.SaveDialogOptions = {
+        defaultPath: join(dir, defaultName),
+        filters: [{ name: 'PNG', extensions: ['png'] }],
+        properties: ['showOverwriteConfirmation']
+      }
+      const win = getWindow()
+      const res = await suppressBlurHide(() => (win ? dialog.showSaveDialog(win, opts) : dialog.showSaveDialog(opts)))
+      if (res.canceled || !res.filePath) return 'canceled'
+      await copyFile(srcPath, res.filePath)
+      return 'saved'
+    } catch (err) {
+      debug('save image failed', err)
+      return 'failed'
+    }
+  }
   registerIpc({
     repo,
     watcher,
     writeItem: (item) => writeItem(item, { port, platform: process.platform }),
     hideWindow,
     getSettings: () => settings,
-    notifyChanged
+    notifyChanged,
+    updateSettings,
+    setPinned,
+    isPinned,
+    resizeBy,
+    saveImageAs
   })
 
   let disposeHotkey = setupHotkey(settings, toggleWindow, debug)
@@ -96,15 +173,7 @@ function start(): void {
   }
   const tray = createTray({
     getSettings: () => settings,
-    update: (patch) => {
-      const prev = settings
-      settings = { ...settings, ...patch }
-      saveSettings(paths.settings, settings)
-      if (patch.theme !== undefined) applyTheme()
-      if (patch.autostart !== undefined) applyAutostart()
-      tray.refresh()
-      onSettingsChanged(settings, prev)
-    },
+    update: updateSettings,
     show: showWindow,
     toggle: toggleWindowFromTray
   })

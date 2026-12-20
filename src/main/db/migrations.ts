@@ -35,5 +35,9 @@ CREATE TRIGGER items_au AFTER UPDATE OF search_text ON items BEGIN
   INSERT INTO items_fts(items_fts, rowid, search_text) VALUES ('delete', old.id, old.search_text);
   INSERT INTO items_fts(rowid, search_text) VALUES (new.id, new.search_text);
 END;
+`,
+  `
+ALTER TABLE items ADD COLUMN category TEXT;
+CREATE INDEX items_category ON items(category, is_snippet) WHERE deleted_at IS NULL;
 `
 ]

@@ -1,7 +1,8 @@
 import { useMemo } from 'react'
 import type { Item } from '@shared/types'
 import { highlighted } from '../lib/highlight'
-import { kindLabel } from '../lib/kind'
+import { CATEGORY_LABELS } from '@shared/category'
+import { cardDetail, isCommandText } from '../lib/kind'
 import { relativeTime } from '../lib/time'
 import { tableOf } from '../lib/tableOf'
 
@@ -9,6 +10,8 @@ interface CardProps {
   item: Item
   selected: boolean
   onClick: () => void
+  onDelete: () => void
+  onCopy: () => void
   onContextMenu?: (e: React.MouseEvent) => void
 }
 
@@ -36,6 +39,7 @@ function Body({ item }: { item: Item }): React.JSX.Element {
     )
   }
   const text = item.text ?? item.title
+  if (isCommandText(item)) return <pre className={preview}>{firstLines(text)}</pre>
   switch (item.kind) {
     case 'code': {
       const html = highlighted(firstLines(text), item.lang)
@@ -71,25 +75,73 @@ function Body({ item }: { item: Item }): React.JSX.Element {
   }
 }
 
-export function Card({ item, selected, onClick, onContextMenu }: CardProps): React.JSX.Element {
+/** Card footer buttons act on their own: never select the card, open the menu or preview. */
+function footerButton(action: () => void): Pick<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onClick' | 'onDoubleClick' | 'onContextMenu'> {
+  return {
+    onClick: (e) => {
+      e.stopPropagation()
+      action()
+    },
+    onDoubleClick: (e) => e.stopPropagation(),
+    onContextMenu: (e) => e.stopPropagation()
+  }
+}
+
+export function Card({ item, selected, onClick, onDelete, onCopy, onContextMenu }: CardProps): React.JSX.Element {
   const isTable = useMemo(() => tableOf(item, { forMark: true }) !== null, [item])
+  const cat = item.category
+  const detail = cardDetail(item)
   return (
     <div
       data-testid="card"
       onClick={onClick}
       onContextMenu={onContextMenu}
       className={[
-        'relative flex flex-col gap-1.5 rounded-lg border bg-card p-2.5 cursor-default select-none min-w-0',
+        'relative flex flex-col gap-1.5 overflow-hidden rounded-lg border bg-card pb-1 cursor-default select-none min-w-0',
         selected ? 'border-accent ring-1 ring-accent' : 'border-border',
         item.filesMissing ? 'opacity-50' : ''
       ].join(' ')}
     >
-      {isTable && <span className="absolute right-2.5 top-2 text-[10px] text-muted">表</span>}
-      <div className={`truncate text-[12.5px] font-semibold text-text ${isTable ? 'pr-5' : ''}`}>{item.title}</div>
-      <Body item={item} />
-      <div className="mt-auto flex justify-between pt-0.5 text-[10.5px] text-muted">
-        <span>{item.filesMissing ? '見つかりません' : kindLabel(item)}</span>
-        <span>{relativeTime(item.lastUsedAt, Date.now())}</span>
+      <div
+        className="flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] font-semibold"
+        style={{ color: `var(--cat-${cat})`, backgroundColor: `color-mix(in srgb, var(--cat-${cat}) 22%, var(--card))` }}
+      >
+        <span>{item.filesMissing ? '見つかりません' : CATEGORY_LABELS[cat]}</span>
+        {detail && !item.filesMissing && <span className="font-normal">{detail}</span>}
+        {isTable && <span className="ml-auto font-normal">表</span>}
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5 px-2.5">
+        {cat !== 'image' && <div className="truncate text-[12.5px] font-semibold text-text">{item.title}</div>}
+        <Body item={item} />
+      </div>
+      <div className="flex items-center gap-1 px-1.5 text-[10.5px] text-muted">
+        <button
+          type="button"
+          aria-label="削除"
+          title="削除"
+          tabIndex={-1}
+          {...footerButton(onDelete)}
+          className="flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-surface hover:text-text"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+            <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8h5.8l.6-8" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          aria-label="コピー"
+          title="コピー"
+          tabIndex={-1}
+          {...footerButton(onCopy)}
+          className="flex h-7 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted hover:bg-surface hover:text-text"
+        >
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
+            <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+            <path d="M10.5 3.5v-.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h.5" />
+          </svg>
+          <span>コピー</span>
+        </button>
+        <span className="ml-auto pr-1">{relativeTime(item.lastUsedAt, Date.now())}</span>
       </div>
     </div>
   )

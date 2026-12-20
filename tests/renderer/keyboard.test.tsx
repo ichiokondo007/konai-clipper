@@ -6,7 +6,7 @@ import { TOAST_MS } from '../../src/renderer/components/Toast'
 
 function item(id: number): Item {
   return {
-    id, kind: 'text', title: `item-${id}`, text: `item-${id}`, html: null, rtf: null, lang: null,
+    id, kind: 'text', category: 'text', title: `item-${id}`, text: `item-${id}`, html: null, rtf: null, lang: null,
     imagePath: null, thumbPath: null, width: null, height: null, filePaths: null, filesMissing: false,
     contentHash: `h${id}`, createdAt: Date.now(), lastUsedAt: Date.now(), isSnippet: false, isPinned: false
   }
@@ -32,7 +32,13 @@ beforeEach(() => {
       return () => {}
     }),
     onItemsChanged: vi.fn(() => () => {}),
-    onThemeChanged: vi.fn(() => () => {})
+    onThemeChanged: vi.fn(() => () => {}),
+    isPinned: vi.fn(async () => false),
+    setPinned: vi.fn(async (on: boolean) => on),
+    resizeBy: vi.fn(async () => {}),
+    countByCategory: vi.fn(async () => ({ all: 0, text: 0, cli: 0, url: 0, notion: 0, file: 0, folder: 0, image: 0, other: 0 })),
+    updateUi: vi.fn(async () => {}),
+    getSettings: vi.fn(async () => ({ sidebarOpen: true }))
   }
   vi.stubGlobal('clipper', api)
 })
@@ -245,4 +251,11 @@ test('a successful copy shows no toast', async () => {
   fireEvent.keyDown(search, { key: 'Enter' })
   await waitFor(() => expect(api.copyItem).toHaveBeenCalled())
   expect(screen.queryByRole('status')).toBeNull()
+})
+
+test('Ctrl+B is ignored with Alt or Meta held', async () => {
+  const search = await setup()
+  fireEvent.keyDown(search, { key: 'b', ctrlKey: true, altKey: true })
+  fireEvent.keyDown(search, { key: 'b', ctrlKey: true, metaKey: true })
+  expect(api.updateUi).not.toHaveBeenCalled()
 })

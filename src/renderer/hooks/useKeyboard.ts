@@ -15,6 +15,7 @@ export interface KeyboardActions {
   clearQuery: () => void
   hideWindow: () => void
   nextTab: () => void
+  toggleSidebar: () => void
   previewOpen: boolean
   canOpenPreview: () => boolean
   togglePreview: () => void
@@ -40,6 +41,9 @@ export function useKeyboard(actions: KeyboardActions): void {
       const a = ref.current
       const inSearch = a.isSearchFocused()
       const stop = (): void => e.preventDefault()
+
+      // サイドバーの開閉は、検索欄・メニュー・プレビューのどこにフォーカスがあっても効く
+      if (e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'b') return stop(), e.repeat ? undefined : a.toggleSidebar()
 
       // 右クリックメニュー表示中は、キーをメニュー（ContextMenu）が受け取る。グリッドへは渡さない
       if (a.menuOpen) return
