@@ -60,6 +60,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 async function setup(): Promise<HTMLInputElement> {
@@ -482,4 +483,77 @@ test('dropping a snippet on 区分なし moves it', async () => {
   fireEvent.drop(none, { dataTransfer: dt([ITEM_TYPE], { [ITEM_TYPE]: '5' }) })
   await waitFor(() => expect(api.moveToFolder).toHaveBeenCalledWith(5, null))
   expect(api.makeSnippet).not.toHaveBeenCalled()
+})
+
+test('deleting a snippet and undoing it both refresh the folder counts', async () => {
+  withFolders()
+  items = [item(5, { isSnippet: true, folderId: 2 })]
+  await setup()
+  await screen.findByRole('button', { name: /^SQL/ })
+  await toSnippets()
+  const grid = await toGrid(screen.getByLabelText('検索') as HTMLInputElement)
+  const before = api.folderCounts.mock.calls.length
+  fireEvent.keyDown(grid, { key: 'Delete' })
+  await waitFor(() => expect(api.deleteItem).toHaveBeenCalledWith(5))
+  await waitFor(() => expect(api.folderCounts.mock.calls.length).toBeGreaterThan(before))
+  const afterDelete = api.folderCounts.mock.calls.length
+  fireEvent.click(await screen.findByRole('button', { name: '元に戻す' }))
+  await waitFor(() => expect(api.restoreItem).toHaveBeenCalledWith(5))
+  await waitFor(() => expect(api.folderCounts.mock.calls.length).toBeGreaterThan(afterDelete))
+})
+
+test('a failed pin toggle shows a notice', async () => {
+  api.setItemPinned.mockRejectedValue(new Error('x'))
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  await setup()
+  fireEvent.click(screen.getAllByRole('button', { name: 'ピン止め' })[0])
+  expect(await screen.findByText('ピンを切り替えられませんでした')).toBeTruthy()
+})
+
+test('a failed unsnippet shows a notice instead of success', async () => {
+  api.unsnippet.mockRejectedValue(new Error('x'))
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  items = [item(6, { isSnippet: true })]
+  await setup()
+  await toSnippets()
+  fireEvent.contextMenu(screen.getAllByTestId('card')[0])
+  fireEvent.click(screen.getByRole('menuitem', { name: /スニペットから外す/ }))
+  expect(await screen.findByText('履歴に戻せませんでした')).toBeTruthy()
+  expect(screen.queryByText('履歴に戻しました')).toBeNull()
+})
+
+test('a failed undo of a snippet registration shows a notice', async () => {
+  api.undoSnippet.mockRejectedValue(new Error('x'))
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const grid = await toGrid(await setup())
+  fireEvent.keyDown(grid, { key: 's', ctrlKey: true })
+  fireEvent.keyDown(picker(), { key: 'Enter' })
+  await screen.findByText('スニペットに登録しました（区分なし）')
+  fireEvent.click(screen.getByRole('button', { name: '元に戻す' }))
+  expect(await screen.findByText('元に戻せませんでした')).toBeTruthy()
+})
+
+test('a failed folder delete shows a notice', async () => {
+  withFolders()
+  api.deleteFolder.mockRejectedValue(new Error('x'))
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  await setup()
+  fireEvent.contextMenu(await screen.findByRole('button', { name: /^Dev/ }))
+  fireEvent.click(screen.getByRole('menuitem', { name: '削除' }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '削除' }))
+  expect(await screen.findByText('区分を削除できませんでした')).toBeTruthy()
+})
+
+test('the preview does not say 区分なし for a snippet whose folder is not loaded yet', async () => {
+  api.listFolders = vi.fn(() => new Promise(() => {})) // 区分がまだ届かない
+  items = [item(5, { isSnippet: true, folderId: 1 }), item(6, { isSnippet: true })]
+  const search = await setup()
+  await toSnippets()
+  const grid = await toGrid(search)
+  fireEvent.keyDown(grid, { key: ' ' })
+  const preview = await screen.findByRole('dialog')
+  expect(within(preview).getByText('区分')).toBeTruthy()
+  expect(within(preview).queryByText('区分なし')).toBeNull()
+  fireEvent.keyDown(grid, { key: 'ArrowRight' })
+  await waitFor(() => expect(within(screen.getByRole('dialog')).getByText('区分なし')).toBeTruthy())
 })

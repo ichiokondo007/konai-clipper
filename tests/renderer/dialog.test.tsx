@@ -98,6 +98,18 @@ test('NameDialog shows the error and stays open when the name is a duplicate', a
   expect(screen.getByRole('dialog', { name: '区分を作成' })).toBeTruthy()
 })
 
+test('NameDialog says it could not save when the API call itself fails', async () => {
+  api.createFolder.mockRejectedValue(new Error('ipc'))
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const input = await openCreateDialog()
+  fireEvent.change(input, { target: { value: 'Dev' } })
+  fireEvent.click(screen.getByRole('button', { name: 'OK' }))
+  expect(await screen.findByText('保存できませんでした')).toBeTruthy()
+  expect(screen.queryByText('区分が見つかりません')).toBeNull()
+  expect(screen.getByRole('dialog', { name: '区分を作成' })).toBeTruthy()
+  err.mockRestore()
+})
+
 test('an invalid name is rejected without calling the API', async () => {
   const input = await openCreateDialog()
   fireEvent.change(input, { target: { value: 'a/b' } })

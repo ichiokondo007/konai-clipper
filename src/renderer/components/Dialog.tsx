@@ -8,6 +8,9 @@ export const FOLDER_ERROR_TEXT: Record<FolderError, string> = {
   missing: '区分が見つかりません'
 }
 
+/** 呼び出し自体が失敗したとき（理由が分からない）の文言 */
+export const SAVE_FAILED_TEXT = '保存できませんでした'
+
 const FOCUSABLE = 'input, button, select, textarea, [tabindex]:not([tabindex="-1"])'
 
 interface DialogProps {
@@ -114,7 +117,7 @@ export function NameDialog({ title, initial, onSubmit, onClose }: NameDialogProp
       })
       .catch((e) => {
         console.error('folder name failed', e)
-        setError(FOLDER_ERROR_TEXT.missing)
+        setError(SAVE_FAILED_TEXT)
       })
       .finally(() => {
         busyRef.current = false

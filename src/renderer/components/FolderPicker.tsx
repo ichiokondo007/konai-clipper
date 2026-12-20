@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Folder, FolderResult } from '@shared/types'
 import { folderTree, MAX_FOLDER_DEPTH, normalizeFolderName, type FolderNode } from '@shared/folder'
-import { Dialog, FOLDER_ERROR_TEXT } from './Dialog'
+import { Dialog, FOLDER_ERROR_TEXT, SAVE_FAILED_TEXT } from './Dialog'
 
 interface Props {
   title: string
@@ -90,7 +90,7 @@ export function FolderPicker({ title, folders, initial, onPick, onCreate, onClos
       })
       .catch((err) => {
         console.error('create folder failed', err)
-        if (mounted.current) setError(FOLDER_ERROR_TEXT.missing)
+        if (mounted.current) setError(SAVE_FAILED_TEXT)
       })
       .finally(() => {
         if (mounted.current) setBusy(false)

@@ -115,3 +115,19 @@ test('invalid names and API errors are shown; Esc in the name field cancels only
   fireEvent.keyDown(list(), { key: 'Escape' })
   expect(onClose).toHaveBeenCalled()
 })
+
+test('a failed create call says it could not save', async () => {
+  const onCreate = vi.fn(async (): Promise<FolderResult> => {
+    throw new Error('ipc')
+  })
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { onPick } = setup(null, onCreate)
+  fireEvent.click(screen.getByRole('button', { name: '新しい区分…' }))
+  const input = screen.getByRole('textbox', { name: '区分の名前' })
+  fireEvent.change(input, { target: { value: 'Dev' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(await screen.findByText('保存できませんでした')).toBeTruthy()
+  expect(screen.queryByText('区分が見つかりません')).toBeNull()
+  expect(onPick).not.toHaveBeenCalled()
+  err.mockRestore()
+})

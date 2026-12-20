@@ -192,6 +192,11 @@ export default function App(): React.JSX.Element {
       })
       .catch((err) => console.error('copy failed', err))
   }
+  // 項目・区分が変わったら一覧と区分の件数を両方読み直す
+  const afterOrganize = (): void => {
+    reload()
+    reloadFolders()
+  }
   const deleteItem = (item: Item): void => {
     window.clipper
       .deleteItem(item.id)
@@ -200,11 +205,11 @@ export default function App(): React.JSX.Element {
           window.clipper
             .restoreItem(item.id)
             .catch((err) => console.error('restore failed', err))
-            .finally(reload)
+            .finally(afterOrganize)
         })
       )
       .catch((err) => console.error('delete failed', err))
-      .finally(reload)
+      .finally(afterOrganize)
   }
   const convertItem = (item: Item, to: OutputFormat): void => {
     let text: string
@@ -231,7 +236,10 @@ export default function App(): React.JSX.Element {
     followId.current = item.id
     window.clipper
       .setItemPinned(item.id, !item.isPinned)
-      .catch((err) => console.error('pin failed', err))
+      .catch((err) => {
+        console.error('pin failed', err)
+        showNotice('ピンを切り替えられませんでした')
+      })
       .finally(reload)
   }
   const saveImage = (item: Item): void => {
@@ -252,11 +260,8 @@ export default function App(): React.JSX.Element {
   const folderLabel = (folderId: number | null): string => {
     if (folderId === null) return '区分なし'
     const known = [...foldersRef.current, ...pickerCreated.current.filter((c) => !foldersRef.current.some((f) => f.id === c.id))]
-    return folderPath(known, folderId) || '区分なし'
-  }
-  const afterOrganize = (): void => {
-    reload()
-    reloadFolders()
+    // 区分の一覧が届く前は空にしておく（区分に入っているのに「区分なし」と出さない）
+    return folderPath(known, folderId)
   }
   const registerSnippet = (itemId: number, folderId: number | null): void => {
     window.clipper
@@ -266,7 +271,10 @@ export default function App(): React.JSX.Element {
         showUndo(`スニペットに登録しました（${folderLabel(folderId)}）`, () => {
           window.clipper
             .undoSnippet(u)
-            .catch((err) => console.error('undo snippet failed', err))
+            .catch((err) => {
+              console.error('undo snippet failed', err)
+              showNotice('元に戻せませんでした')
+            })
             .finally(afterOrganize)
         })
       })
@@ -292,7 +300,10 @@ export default function App(): React.JSX.Element {
     window.clipper
       .unsnippet(item.id)
       .then(() => showNotice('履歴に戻しました'))
-      .catch((err) => console.error('unsnippet failed', err))
+      .catch((err) => {
+        console.error('unsnippet failed', err)
+        showNotice('履歴に戻せませんでした')
+      })
       .finally(afterOrganize)
   }
   // 履歴タブ: スニペットに登録…、スニペットタブ: 区分を変更…
@@ -365,7 +376,10 @@ export default function App(): React.JSX.Element {
         setFolder((cur) => (typeof cur === 'number' && removed.includes(cur) ? null : cur))
         window.clipper
           .deleteFolder(f.id)
-          .catch((err) => console.error('delete folder failed', err))
+          .catch((err) => {
+            console.error('delete folder failed', err)
+            showNotice('区分を削除できませんでした')
+          })
           .finally(() => {
             reloadFolders()
             reload()
