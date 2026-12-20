@@ -31,8 +31,14 @@ function setup(found: Item | null = item) {
   const notifyChanged = vi.fn(() => void calls.push('changed'))
   const getSettings = vi.fn()
   const updateSettings = vi.fn()
-  const h = createHandlers({ repo, watcher, writeItem, hideWindow, notifyChanged, getSettings, updateSettings })
-  return { h, calls, repo, writeItem, updateSettings }
+  let pinned = false
+  const setPinned = vi.fn((on: boolean) => {
+    pinned = on
+  })
+  const isPinned = vi.fn(() => pinned)
+  const resizeBy = vi.fn()
+  const h = createHandlers({ repo, watcher, writeItem, hideWindow, notifyChanged, getSettings, updateSettings, setPinned, isPinned, resizeBy })
+  return { h, calls, repo, writeItem, updateSettings, setPinned, resizeBy }
 }
 
 describe('ipc handlers', () => {
@@ -110,5 +116,25 @@ describe('ipc handlers', () => {
     h.updateUi({} as never)
     h.updateUi(null as never)
     expect(updateSettings).not.toHaveBeenCalled()
+  })
+
+  test('resizeBy: passes only finite numbers through', () => {
+    const { h, resizeBy } = setup()
+    h.resizeBy(NaN, 10)
+    h.resizeBy('5' as unknown as number, 10)
+    h.resizeBy(10, Infinity)
+    h.resizeBy(undefined as unknown as number, 3)
+    expect(resizeBy).not.toHaveBeenCalled()
+    h.resizeBy(-12, 34)
+    expect(resizeBy).toHaveBeenCalledExactlyOnceWith(-12, 34)
+  })
+  test('setPinned: non-boolean is treated as false; returns the resulting value', () => {
+    const { h, setPinned } = setup()
+    expect(h.setPinned(true)).toBe(true)
+    expect(h.isPinned()).toBe(true)
+    expect(h.setPinned('yes' as unknown as boolean)).toBe(false)
+    expect(setPinned).toHaveBeenLastCalledWith(false)
+    expect(h.setPinned(1 as unknown as boolean)).toBe(false)
+    expect(h.isPinned()).toBe(false)
   })
 })

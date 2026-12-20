@@ -58,6 +58,9 @@ export interface ClipperApi {
   countByCategory(tab: 'history' | 'snippets'): Promise<CategoryCounts>
   updateUi(patch: UiPatch): Promise<void>      // サイドバー・INFO の開閉を保存
   hideWindow(): Promise<void>
+  setPinned(on: boolean): Promise<boolean>     // 固定表示の切り替え。設定後の値を返す（再起動でオフ）
+  isPinned(): Promise<boolean>
+  resizeBy(dx: number, dy: number): Promise<void> // サイズ変更グリップ。最小サイズで止まる
   getSettings(): Promise<Settings>
   fileUrl(path: string): string                // 画像表示用 'clip-file://' URL
   onItemsChanged(cb: () => void): () => void   // 解除関数を返す

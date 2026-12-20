@@ -1,14 +1,18 @@
 import { app, BrowserWindow, nativeTheme, screen } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { Settings } from '@shared/types'
+import type { Settings, WindowBounds } from '@shared/types'
 import { ToggleGuard } from './toggleGuard'
 import { resourcePath } from './resources'
 
 export type ResolvedTheme = 'dark' | 'light'
 
-const WIDTH = 1000
-const HEIGHT = 640
+export const DEFAULT_SIZE = { width: 1000, height: 640 }
+export const MIN_SIZE = { width: 640, height: 420 }
+/** 画面上部のドラッグ用バーの高さ（px）。位置の復元では、このバーが画面に出ていることを条件にする */
+export const BAR_HEIGHT = 32
+const MIN_BAR_OVERLAP = 100
+const SAVE_DEBOUNCE_MS = 500
 const BG: Record<ResolvedTheme, string> = { dark: '#1b1c22', light: '#f6f6f9' } // theme.css --bg
 
 export function resolveTheme(setting: Settings['theme'], systemDark: boolean): ResolvedTheme {
@@ -28,13 +32,101 @@ export function isAllowedNavigation(url: string, appUrl: string): boolean {
   }
 }
 
+function centerIn(area: WindowBounds): WindowBounds {
+  return {
+    x: Math.round(area.x + (area.width - DEFAULT_SIZE.width) / 2),
+    y: Math.round(area.y + (area.height - DEFAULT_SIZE.height) / 2),
+    width: DEFAULT_SIZE.width,
+    height: DEFAULT_SIZE.height
+  }
+}
+
+/**
+ * 保存された位置を使えるならそれ（サイズは最小値まで引き上げ）、使えなければカーソルのある画面の中央に既定サイズ。
+ * 使える = バーの帯が、どれか 1 つの作業領域に縦は完全に収まり、横は 100px 以上重なる。
+ */
+export function chooseBounds(saved: WindowBounds | null, workAreas: WindowBounds[], cursorArea: WindowBounds): WindowBounds {
+  if (!saved) return centerIn(cursorArea)
+  const b = {
+    x: saved.x,
+    y: saved.y,
+    width: Math.max(saved.width, MIN_SIZE.width),
+    height: Math.max(saved.height, MIN_SIZE.height)
+  }
+  const barVisible = workAreas.some((a) => {
+    const inside = b.y >= a.y && b.y + BAR_HEIGHT <= a.y + a.height
+    const overlap = Math.min(b.x + b.width, a.x + a.width) - Math.max(b.x, a.x)
+    return inside && overlap >= MIN_BAR_OVERLAP
+  })
+  return barVisible ? b : centerIn(cursorArea)
+}
+
+/** 呼び出しキー・トレイでの切り替え。固定表示中にほかのアプリへ移っていたら、閉じずに前面へ出す。 */
+export function toggleAction(s: { visible: boolean; focused: boolean; pinned: boolean }): 'show' | 'hide' | 'focus' {
+  if (!s.visible) return 'show'
+  if (s.pinned && !s.focused) return 'focus'
+  return 'hide'
+}
+
 let win: BrowserWindow | null = null
 let getTheme: () => ResolvedTheme = () => 'dark'
 let quitting = false
 let created = false
+let pinned = false // memory only: every start is unpinned
+let blurHideSuppressed = 0 // counter so nested/concurrent suppressBlurHide calls stay safe
+let getSavedBounds: () => WindowBounds | null = () => null
+let saveBounds: (b: WindowBounds) => void = () => {}
+let saveTimer: ReturnType<typeof setTimeout> | null = null
 const guard = new ToggleGuard()
 
 const alive = (): BrowserWindow | null => (win && !win.isDestroyed() ? win : null)
+
+export function getWindow(): BrowserWindow | null {
+  return alive()
+}
+
+export function setPinned(on: boolean): void {
+  pinned = on
+}
+
+export function isPinned(): boolean {
+  return pinned
+}
+
+/** `fn` の実行中（保存ダイアログなど）はフォーカスを失ってもウィンドウを閉じない。 */
+export async function suppressBlurHide<T>(fn: () => Promise<T>): Promise<T> {
+  blurHideSuppressed++
+  try {
+    return await fn()
+  } finally {
+    blurHideSuppressed--
+  }
+}
+
+/** サイズ変更グリップから。最小サイズで止める */
+export function resizeBy(dx: number, dy: number): void {
+  const w = alive()
+  if (!w) return
+  const { width, height } = w.getBounds()
+  w.setSize(Math.max(MIN_SIZE.width, Math.round(width + dx)), Math.max(MIN_SIZE.height, Math.round(height + dy)))
+}
+
+/** 見えているときだけ位置とサイズを保存する（隠れている間の座標は当てにならない） */
+function flushBounds(): void {
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+  }
+  const w = alive()
+  if (!w?.isVisible()) return
+  const { x, y, width, height } = w.getBounds() // key order matters: updateSettings compares JSON
+  saveBounds({ x, y, width, height })
+}
+
+function scheduleSaveBounds(): void {
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = setTimeout(flushBounds, SAVE_DEBOUNCE_MS)
+}
 
 /** Pushes the resolved theme to the renderer and matches the window background (avoids a flash on show). */
 export function applyTheme(): void {
@@ -50,21 +142,30 @@ export function sendToWindow(channel: string): void {
   if (w && !w.webContents.isLoading()) w.webContents.send(channel)
 }
 
-export function createMainWindow(opts: { getTheme: () => ResolvedTheme }): BrowserWindow {
+export function createMainWindow(opts: {
+  getTheme: () => ResolvedTheme
+  getSavedBounds: () => WindowBounds | null
+  saveBounds: (b: WindowBounds) => void
+}): BrowserWindow {
   getTheme = opts.getTheme
+  getSavedBounds = opts.getSavedBounds
+  saveBounds = opts.saveBounds
   if (!created) {
     created = true // register process-wide listeners once
     app.on('before-quit', () => {
       quitting = true
+      flushBounds()
     })
     nativeTheme.on('updated', applyTheme)
   }
   win = new BrowserWindow({
-    width: WIDTH,
-    height: HEIGHT,
+    width: DEFAULT_SIZE.width,
+    height: DEFAULT_SIZE.height,
+    minWidth: MIN_SIZE.width,
+    minHeight: MIN_SIZE.height,
     show: false,
     frame: false,
-    resizable: false,
+    resizable: true,
     alwaysOnTop: true,
     skipTaskbar: true,
     backgroundColor: BG[getTheme()],
@@ -78,9 +179,12 @@ export function createMainWindow(opts: { getTheme: () => ResolvedTheme }): Brows
     }
   })
   win.on('blur', () => {
+    if (pinned || blurHideSuppressed > 0) return
     if (alive()?.isVisible()) guard.markBlurHide()
     hideWindow()
   })
+  win.on('move', scheduleSaveBounds)
+  win.on('resize', scheduleSaveBounds)
   win.on('close', (e) => {
     if (quitting) return
     e.preventDefault()
@@ -102,20 +206,16 @@ export function createMainWindow(opts: { getTheme: () => ResolvedTheme }): Brows
   return win
 }
 
-function centerOnCursorDisplay(w: BrowserWindow): void {
-  const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-  w.setBounds({
-    x: Math.round(workArea.x + (workArea.width - WIDTH) / 2),
-    y: Math.round(workArea.y + (workArea.height - HEIGHT) / 2),
-    width: WIDTH,
-    height: HEIGHT
-  })
+function placeWindow(w: BrowserWindow): void {
+  const cursorArea = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+  const workAreas = screen.getAllDisplays().map((d) => d.workArea)
+  w.setBounds(chooseBounds(getSavedBounds(), workAreas, cursorArea))
 }
 
 export function showWindow(): void {
   const w = alive()
   if (!w) return
-  centerOnCursorDisplay(w) // best effort: Wayland/XWayland compositors may ignore the position
+  placeWindow(w) // best effort: Wayland/XWayland compositors may ignore the position
   applyTheme()
   w.show()
   w.focus()
@@ -124,12 +224,21 @@ export function showWindow(): void {
 
 export function hideWindow(): void {
   const w = alive()
-  if (w?.isVisible()) w.hide()
+  if (!w?.isVisible()) return
+  flushBounds()
+  w.hide()
 }
 
 export function toggleWindow(): void {
-  if (alive()?.isVisible()) hideWindow()
-  else showWindow()
+  const w = alive()
+  if (!w) return
+  const action = toggleAction({ visible: w.isVisible(), focused: w.isFocused(), pinned })
+  if (action === 'show') showWindow()
+  else if (action === 'hide') hideWindow()
+  else {
+    w.show()
+    w.focus()
+  }
 }
 
 /** Tray click: toggles, except right after the window hid itself on blur (that blur was caused by this click). */

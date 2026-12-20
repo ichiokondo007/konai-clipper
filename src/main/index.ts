@@ -21,7 +21,19 @@ import { dataPaths } from './paths'
 import { registerClipProtocol, registerClipScheme } from './protocol'
 import { loadSettings, saveSettings } from './settings'
 import { createTray } from './tray'
-import { applyTheme, createMainWindow, hideWindow, resolveTheme, sendToWindow, showWindow, toggleWindow, toggleWindowFromTray } from './window'
+import {
+  applyTheme,
+  createMainWindow,
+  hideWindow,
+  isPinned,
+  resizeBy,
+  resolveTheme,
+  sendToWindow,
+  setPinned,
+  showWindow,
+  toggleWindow,
+  toggleWindowFromTray
+} from './window'
 
 // KONAI_DEBUG=<file>: append lifecycle events to that file (stdout is detached after the x11 relaunch)
 const debugFile = process.env['KONAI_DEBUG']
@@ -75,7 +87,7 @@ function start(): void {
   })
   watcher.start()
 
-  // tray・IPC（・Task 3 のウィンドウ）から共用。値が変わらないキーでは副作用を起こさない
+  // tray・IPC・ウィンドウ（位置の保存）から共用。値が変わらないキーでは副作用を起こさない
   const updateSettings = (patch: Partial<Settings>): void => {
     const prev = settings
     const next = { ...settings, ...patch }
@@ -89,7 +101,11 @@ function start(): void {
     onSettingsChanged(settings, prev)
   }
 
-  createMainWindow({ getTheme: () => resolveTheme(settings.theme, nativeTheme.shouldUseDarkColors) })
+  createMainWindow({
+    getTheme: () => resolveTheme(settings.theme, nativeTheme.shouldUseDarkColors),
+    getSavedBounds: () => settings.windowBounds,
+    saveBounds: (b) => updateSettings({ windowBounds: b }) // not a TRAY_KEY: the tray is not rebuilt
+  })
   // 既存行の種別を 1 バッチずつ埋める（起動を止めない）
   const backfill = (filled: number): void => {
     setImmediate(() => {
@@ -110,7 +126,10 @@ function start(): void {
     hideWindow,
     getSettings: () => settings,
     notifyChanged,
-    updateSettings
+    updateSettings,
+    setPinned,
+    isPinned,
+    resizeBy
   })
 
   let disposeHotkey = setupHotkey(settings, toggleWindow, debug)

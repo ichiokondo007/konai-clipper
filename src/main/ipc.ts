@@ -17,6 +17,9 @@ export interface IpcDeps {
   /** renderer へ `items:changed` を送る */
   notifyChanged: () => void
   updateSettings: (patch: Partial<Settings>) => void
+  setPinned: (on: boolean) => void
+  isPinned: () => boolean
+  resizeBy: (dx: number, dy: number) => void
 }
 
 export function createHandlers(deps: IpcDeps) {
@@ -59,6 +62,15 @@ export function createHandlers(deps: IpcDeps) {
     delete: (id: number): void => repo.softDelete(id),
     restore: (id: number): void => repo.restore(id),
     hide: (): void => deps.hideWindow(),
+    setPinned(on: unknown): boolean {
+      deps.setPinned(on === true)
+      return deps.isPinned()
+    },
+    isPinned: (): boolean => deps.isPinned(),
+    resizeBy(dx: unknown, dy: unknown): void {
+      if (typeof dx !== 'number' || typeof dy !== 'number' || !Number.isFinite(dx) || !Number.isFinite(dy)) return
+      deps.resizeBy(dx, dy)
+    },
     getSettings: (): Settings => deps.getSettings()
   }
 }
@@ -73,5 +85,8 @@ export function registerIpc(deps: IpcDeps): void {
   ipcMain.handle('items:counts', (_e, tab: 'history' | 'snippets') => h.counts(tab))
   ipcMain.handle('settings:updateUi', (_e, patch: UiPatch) => h.updateUi(patch))
   ipcMain.handle('window:hide', () => h.hide())
+  ipcMain.handle('window:setPinned', (_e, on: unknown) => h.setPinned(on))
+  ipcMain.handle('window:isPinned', () => h.isPinned())
+  ipcMain.handle('window:resizeBy', (_e, dx: unknown, dy: unknown) => h.resizeBy(dx, dy))
   ipcMain.handle('settings:get', () => h.getSettings())
 }
