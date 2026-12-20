@@ -57,14 +57,23 @@ test('shows all categories with counts, zero counts included', async () => {
   expect(rowText('フォルダ')).toBe('フォルダ0')
 })
 
+const isSelected = (text: string): boolean =>
+  screen.getAllByText(text)[0].closest('[class*="ring-1"]') !== null
+
 test('clicking a category searches with it and resets selection', async () => {
   render(<App />)
   await screen.findAllByText('item-1')
+  const search = screen.getByLabelText('検索')
+  fireEvent.keyDown(search, { key: 'ArrowDown' })
+  await waitFor(() => expect(document.activeElement).not.toBe(search))
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
+  expect(isSelected('item-2')).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: /^CLI/ }))
   await waitFor(() => expect(api.search).toHaveBeenCalledWith(expect.objectContaining({ category: 'cli' })))
   await screen.findAllByText('item-3')
   expect(screen.queryByText('item-1')).toBeNull()
   expect(screen.getByRole('button', { name: /^CLI/ }).getAttribute('aria-current')).toBe('true')
+  expect(isSelected('item-3')).toBe(true)
 })
 
 test('category filter is kept when switching tabs', async () => {
@@ -111,4 +120,27 @@ test('deleting the last card of the selected category shows the empty message an
   await screen.findByText('この種別はありません')
   await waitFor(() => expect(api.countByCategory.mock.calls.length).toBeGreaterThan(before))
   await waitFor(() => expect(rowText('CLI')).toBe('CLI0'))
+})
+
+test('a query matching nothing in a category says not found, not the category message', async () => {
+  render(<App />)
+  await screen.findAllByText('item-1')
+  fireEvent.click(screen.getByRole('button', { name: /^CLI/ }))
+  await screen.findAllByText('item-3')
+  api.search.mockImplementation(async () => [])
+  fireEvent.change(screen.getByLabelText('検索'), { target: { value: 'zzz' } })
+  await screen.findByText('見つかりませんでした')
+  expect(screen.queryByText('この種別はありません')).toBeNull()
+})
+
+test('a late getSettings result does not override an earlier toggle', async () => {
+  let resolve!: (v: { sidebarOpen: boolean }) => void
+  api.getSettings = vi.fn(() => new Promise((r) => (resolve = r)))
+  render(<App />)
+  await screen.findAllByText('item-1')
+  fireEvent.keyDown(screen.getByLabelText('検索'), { key: 'b', ctrlKey: true })
+  resolve({ sidebarOpen: true })
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(screen.queryByText('種別')).toBeNull()
 })

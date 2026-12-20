@@ -37,7 +37,7 @@ const ICONS: Record<Category | 'all', React.JSX.Element> = {
 
 function Icon({ name }: { name: Category | 'all' }): React.JSX.Element {
   return (
-    <svg {...SVG} aria-hidden="true" className={name === 'all' ? '' : `text-cat-${name}`}>
+    <svg {...SVG} aria-hidden="true" style={name === 'all' ? undefined : { color: `var(--cat-${name})` }}>
       {ICONS[name]}
     </svg>
   )

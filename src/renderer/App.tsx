@@ -42,15 +42,19 @@ export default function App(): React.JSX.Element {
     })
   }, [])
 
+  const sidebarToggled = useRef(false)
   useEffect(() => {
     window.clipper
       .getSettings()
-      .then((s) => setSidebarOpen(s.sidebarOpen))
+      .then((s) => {
+        if (!sidebarToggled.current) setSidebarOpen(s.sidebarOpen)
+      })
       .catch((err) => console.error('settings failed', err))
   }, [])
   const sidebarOpenRef = useRef(sidebarOpen)
   sidebarOpenRef.current = sidebarOpen
   const toggleSidebar = useCallback(() => {
+    sidebarToggled.current = true
     const next = !sidebarOpenRef.current
     sidebarOpenRef.current = next
     setSidebarOpen(next)
@@ -203,7 +207,7 @@ export default function App(): React.JSX.Element {
         <Sidebar open={sidebarOpen} counts={counts} selected={category} onSelect={setCategory} onToggle={toggleSidebar} />
         {items.length === 0 ? (
           <div className="flex flex-1 items-center justify-center text-[13px] text-muted">
-            {category ? 'この種別はありません' : tab === 'snippets' ? 'スニペットはまだありません' : query ? '見つかりませんでした' : 'まだ何もコピーされていません'}
+            {query ? '見つかりませんでした' : category ? 'この種別はありません' : tab === 'snippets' ? 'スニペットはまだありません' : 'まだ何もコピーされていません'}
           </div>
         ) : (
           <CardGrid
