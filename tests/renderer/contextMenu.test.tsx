@@ -227,3 +227,13 @@ test('one card that throws while rendering does not blank the app', async () => 
   expect(screen.getAllByTestId('card')).toHaveLength(3)
   err.mockRestore()
 })
+
+test('a clipboard write failure shows コピーできませんでした', async () => {
+  api.copyText.mockResolvedValue({ ok: false, reason: 'write' })
+  const cs = await cards()
+  fireEvent.contextMenu(cs[1])
+  fireEvent.click(entry('表に変換'))
+  fireEvent.click(entry('CSV'))
+  expect(await screen.findByText('コピーできませんでした')).toBeTruthy()
+  expect(screen.queryByText('表として読み取れませんでした')).toBeNull()
+})

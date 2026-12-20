@@ -122,7 +122,7 @@ export default function App(): React.JSX.Element {
     window.clipper
       .copyText(text)
       .then((res) => {
-        if (!res.ok) showNotice('表として読み取れませんでした')
+        if (!res.ok) showNotice(res.reason === 'write' ? 'コピーできませんでした' : '表として読み取れませんでした')
       })
       .catch((err) => {
         console.error('convert failed', err)

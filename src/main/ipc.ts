@@ -33,12 +33,15 @@ export function createHandlers(deps: IpcDeps) {
       return { ok: true }
     },
     async copyText(text: string): Promise<CopyResult> {
-      if (text.trim() === '' || text.length > MAX_COPY_TEXT) return { ok: false }
+      if (text.trim() === '' || text.length > MAX_COPY_TEXT) return { ok: false, reason: 'invalid' }
       const { id } = repo.upsert(textItem(text))
       const item = repo.get(id)
-      if (!item) return { ok: false }
+      if (!item) return { ok: false, reason: 'write' }
       watcher.expectSelfWrite(item.contentHash)
-      if (!(await deps.writeItem(item))) return { ok: false } // the new row stays in history; just don't reorder/close
+      if (!(await deps.writeItem(item))) {
+        deps.notifyChanged() // the new row stays in history, so the grid must show it; just don't reorder/close
+        return { ok: false, reason: 'write' }
+      }
       repo.markUsed(id)
       deps.hideWindow()
       deps.notifyChanged()

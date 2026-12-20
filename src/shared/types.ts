@@ -35,7 +35,7 @@ export interface Settings {
 }
 
 /** ok=false: 何も書き込めなかった（元ファイルが無い等）。ウィンドウは閉じず、並び順も変えない */
-export interface CopyResult { ok: boolean }
+export interface CopyResult { ok: boolean; reason?: 'write' | 'invalid' } // write: 書き込めなかった / invalid: 入力が不正（空・大きすぎ）
 
 export interface ClipperApi {
   search(q: SearchQuery): Promise<Item[]>

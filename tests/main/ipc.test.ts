@@ -65,8 +65,8 @@ describe('ipc handlers', () => {
   })
   test('copyText of whitespace or oversized text is ok:false and touches nothing', async () => {
     const { h, calls, writeItem } = setup()
-    await expect(h.copyText('  \n\t')).resolves.toEqual({ ok: false })
-    await expect(h.copyText('x'.repeat(5_000_001))).resolves.toEqual({ ok: false })
+    await expect(h.copyText('  \n\t')).resolves.toEqual({ ok: false, reason: 'invalid' })
+    await expect(h.copyText('x'.repeat(5_000_001))).resolves.toEqual({ ok: false, reason: 'invalid' })
     expect(calls).toEqual([])
     expect(writeItem).not.toHaveBeenCalled()
   })
@@ -76,8 +76,8 @@ describe('ipc handlers', () => {
       calls.push(`write:${i.id}`)
       return false
     })
-    await expect(h.copyText('a | b')).resolves.toEqual({ ok: false })
-    expect(calls).toEqual(['upsert', 'expect:hash7', 'write:7'])
+    await expect(h.copyText('a | b')).resolves.toEqual({ ok: false, reason: 'write' })
+    expect(calls).toEqual(['upsert', 'expect:hash7', 'write:7', 'changed']) // the inserted row must show up in the grid
   })
   test('delete / restore / search delegate to repo', () => {
     const { h, repo } = setup()
