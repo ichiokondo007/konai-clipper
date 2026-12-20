@@ -32,6 +32,8 @@ beforeEach(() => {
     resizeBy: vi.fn(async () => {}),
     countByCategory: vi.fn(async () => ({ all: 0, text: 0, cli: 0, url: 0, notion: 0, file: 0, folder: 0, image: 0, other: 0 })),
     updateUi: vi.fn(async () => {}),
+    listFolders: vi.fn(async () => []),
+    folderCounts: vi.fn(async () => ({ byFolder: {}, none: 0 })),
     getSettings: vi.fn(async () => ({ sidebarOpen: true, infoOpen: true })),
     saveImage: vi.fn(async () => ({ ok: true }))
   }
@@ -190,8 +192,9 @@ test('arrows clamp at the first and last item', async () => {
 })
 
 test('an items reload does not swap the previewed item; if it vanishes the preview closes', async () => {
-  let notify: () => void = () => {}
-  api.onItemsChanged = vi.fn((cb: () => void) => { notify = cb; return () => {} })
+  const listeners = new Set<() => void>() // useItems と useFolders の両方が購読する
+  const notify = (): void => listeners.forEach((cb) => cb())
+  api.onItemsChanged = vi.fn((cb: () => void) => { listeners.add(cb); return () => listeners.delete(cb) })
   const grid = await toGrid(await setup())
   fireEvent.keyDown(grid, { key: 'ArrowRight' })
   fireEvent.keyDown(grid, { key: ' ' })

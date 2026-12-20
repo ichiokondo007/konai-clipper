@@ -8,16 +8,24 @@ import { TabBar, type Tab } from './components/TabBar'
 import { PreviewOverlay } from './components/PreviewOverlay'
 import { Toast } from './components/Toast'
 import { ContextMenu } from './components/ContextMenu'
+import { ConfirmDialog, FOLDER_ERROR_TEXT, NameDialog } from './components/Dialog'
 import { formatTable, type OutputFormat } from '@shared/table'
 import { tableOf } from './lib/tableOf'
-import type { Category, Item } from '@shared/types'
+import type { Category, Folder, FolderFilter, FolderResult, Item } from '@shared/types'
+import { normalizeFolderName, subtreeCount, subtreeIds } from '@shared/folder'
 import { useItems } from './hooks/useItems'
+import { useFolders } from './hooks/useFolders'
 import { useKeyboard } from './hooks/useKeyboard'
 
 /** 開いたときに選ぶ位置: ピンしていない最初の項目（無ければ先頭） */
 function firstUnpinned(items: Item[]): number {
   return Math.max(items.findIndex((i) => !i.isPinned), 0)
 }
+
+/** 開いているアプリ内ダイアログ */
+type DialogState =
+  | { kind: 'name'; title: string; initial: string; submit: (name: string) => Promise<FolderResult> }
+  | { kind: 'confirm'; message: string; confirmLabel: string; onConfirm: () => void }
 
 function systemTheme(): 'dark' | 'light' {
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
@@ -36,7 +44,10 @@ export default function App(): React.JSX.Element {
   const [category, setCategory] = useState<Category | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [infoOpen, setInfoOpen] = useState(true)
-  const { items, counts, reload } = useItems(query, tab, category)
+  const [folder, setFolder] = useState<FolderFilter | null>(null)
+  const [dialog, setDialog] = useState<DialogState | null>(null)
+  const { items, counts, reload } = useItems(query, tab, category, folder)
+  const { folders, counts: folderCounts, reload: reloadFolders } = useFolders()
   const columns = useColumns()
   const searchRef = useRef<HTMLInputElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
@@ -105,6 +116,8 @@ export default function App(): React.JSX.Element {
         setQuery('')
         setTab('history')
         setCategory(null) // a leftover filter could make hotkey -> Enter paste the wrong item (kept across tab switches)
+        setFolder(null)
+        setDialog(null)
         pickOnShow.current = true
         followId.current = null
         setPreviewId(null)
@@ -119,10 +132,10 @@ export default function App(): React.JSX.Element {
     setSelectedIndex(0)
     setPreviewId(null)
     setMenu(null)
-  }, [query, tab, category])
+  }, [query, tab, category, folder])
   useEffect(() => {
     if (pickOnShow.current) setSelectedIndex(firstUnpinned(items))
-  }, [items, query, tab, category, tick])
+  }, [items, query, tab, category, folder, tick])
   useEffect(() => {
     if (followId.current === null) return
     const idx = items.findIndex((i) => i.id === followId.current)
@@ -220,6 +233,63 @@ export default function App(): React.JSX.Element {
         showNotice('保存できませんでした')
       })
   }
+  // 履歴タブへ移ると区分の絞り込みは外す（区分はスニペットだけのもの）
+  const switchTab = (next: Tab): void => {
+    setTab(next)
+    if (next === 'history') setFolder(null)
+  }
+  // 区分を選ぶとスニペットタブへ。選択中の区分をもう一度押すと解除
+  const selectFolder = (f: FolderFilter): void => {
+    setFolder((cur) => (cur === f ? null : f))
+    setTab('snippets')
+  }
+  // ユーザー操作で閉じたらグリッドへフォーカスを戻す（onShown での自動クローズは検索欄のまま）
+  const closeDialog = (): void => {
+    setDialog(null)
+    gridRef.current?.focus()
+  }
+  const folderSubmit =
+    (call: (name: string) => Promise<FolderResult>) =>
+    async (raw: string): Promise<string | null> => {
+      const name = normalizeFolderName(raw)
+      if (name === null) return FOLDER_ERROR_TEXT.invalid
+      const res = await call(name)
+      if (!res.ok) return FOLDER_ERROR_TEXT[res.reason]
+      reloadFolders()
+      return null
+    }
+  const createFolder = (parentId: number | null): void => {
+    const parent = folders.find((f) => f.id === parentId)
+    setDialog({
+      kind: 'name',
+      title: parent ? `「${parent.name}」の中に区分を作成` : '区分を作成',
+      initial: '',
+      submit: (name) => window.clipper.createFolder(name, parentId)
+    })
+  }
+  const renameFolder = (f: Folder): void =>
+    setDialog({ kind: 'name', title: '区分の名前を変更', initial: f.name, submit: (name) => window.clipper.renameFolder(f.id, name) })
+  const deleteFolder = (f: Folder): void => {
+    const n = folderCounts ? subtreeCount(folders, folderCounts, f.id) : 0
+    const removed = subtreeIds(folders, f.id)
+    setDialog({
+      kind: 'confirm',
+      message: `区分『${f.name}』と中の区分を削除します。${n > 0 ? `中のスニペット ${n} 件は『区分なし』に移ります` : ''}`,
+      confirmLabel: '削除',
+      onConfirm: () => {
+        closeDialog()
+        setFolder((cur) => (typeof cur === 'number' && removed.includes(cur) ? null : cur))
+        window.clipper
+          .deleteFolder(f.id)
+          .catch((err) => console.error('delete folder failed', err))
+          .finally(() => {
+            reloadFolders()
+            reload()
+          })
+      }
+    })
+  }
+
   const menuItem = menu ? items.find((i) => i.id === menu.itemId) : undefined
   const previewItem = items.find((i) => i.id === previewId)
   const step = (delta: -1 | 1): void => {
@@ -261,27 +331,49 @@ export default function App(): React.JSX.Element {
     clearQuery: () => setQuery(''),
     hideWindow: () => window.clipper.hideWindow(),
     toggleSidebar,
-    nextTab: () => setTab((t) => (t === 'history' ? 'snippets' : 'history')),
+    nextTab: () => switchTab(tab === 'history' ? 'snippets' : 'history'),
     togglePinSelected: () => {
       const item = items[selectedIndex]
       if (tab === 'history' && item) togglePin(item)
     },
     snippetSelected: () => {}, // Task 7 でスニペット登録 / 区分の変更につなぐ
-    dialogOpen: false // Task 6 でダイアログの表示状態につなぐ
+    dialogOpen: dialog !== null
   })
 
   return (
     <div className="flex h-screen flex-col bg-bg text-text">
       <TitleBar />
       <header className="flex items-center gap-3 border-b border-border px-3 py-2">
-        <TabBar tab={tab} onChange={setTab} />
+        <TabBar tab={tab} onChange={switchTab} />
         <SearchBar ref={searchRef} value={query} onChange={setQuery} />
       </header>
       <div className="flex min-h-0 flex-1">
-        <Sidebar open={sidebarOpen} counts={counts} selected={category} onSelect={setCategory} onToggle={toggleSidebar} />
+        <Sidebar
+          open={sidebarOpen}
+          counts={counts}
+          selected={category}
+          onSelect={setCategory}
+          onToggle={toggleSidebar}
+          folders={folders}
+          folderCounts={folderCounts}
+          folder={folder}
+          onSelectFolder={selectFolder}
+          onCreateFolder={createFolder}
+          onRenameFolder={renameFolder}
+          onDeleteFolder={deleteFolder}
+          onDropItem={() => {}} // Task 7 でスニペット登録 / 区分の変更につなぐ
+        />
         {items.length === 0 ? (
           <div className="flex flex-1 items-center justify-center text-[13px] text-muted">
-            {query ? '見つかりませんでした' : category ? 'この種別はありません' : tab === 'snippets' ? 'スニペットはまだありません' : 'まだ何もコピーされていません'}
+            {query
+              ? '見つかりませんでした'
+              : tab === 'snippets' && folder !== null
+                ? 'この区分にスニペットはありません'
+                : category
+                  ? 'この種別はありません'
+                  : tab === 'snippets'
+                    ? 'スニペットはまだありません'
+                    : 'まだ何もコピーされていません'}
           </div>
         ) : (
           <CardGrid
@@ -334,6 +426,12 @@ export default function App(): React.JSX.Element {
           onDelete={() => deleteItem(menuItem)}
           onClose={closeMenu}
         />
+      )}
+      {dialog?.kind === 'name' && (
+        <NameDialog title={dialog.title} initial={dialog.initial} onSubmit={folderSubmit(dialog.submit)} onClose={closeDialog} />
+      )}
+      {dialog?.kind === 'confirm' && (
+        <ConfirmDialog message={dialog.message} confirmLabel={dialog.confirmLabel} onConfirm={dialog.onConfirm} onClose={closeDialog} />
       )}
       {notice !== null && <Toast id={notice.id} message={notice.message} stacked onExpire={expireNotice} />}
       {deletedId !== null && <Toast id={deletedId} onUndo={undoDelete} onExpire={expireToast} />}

@@ -39,6 +39,8 @@ beforeEach(() => {
     resizeBy: vi.fn(async () => {}),
     countByCategory: vi.fn(async () => ({ all: 0, text: 0, cli: 0, url: 0, notion: 0, file: 0, folder: 0, image: 0, other: 0 })),
     updateUi: vi.fn(async () => {}),
+    listFolders: vi.fn(async () => []),
+    folderCounts: vi.fn(async () => ({ byFolder: {}, none: 0 })),
     getSettings: vi.fn(async () => ({ sidebarOpen: true })),
     setItemPinned: vi.fn(async () => {})
   }
