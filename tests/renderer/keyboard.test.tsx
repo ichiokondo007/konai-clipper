@@ -32,7 +32,10 @@ beforeEach(() => {
       return () => {}
     }),
     onItemsChanged: vi.fn(() => () => {}),
-    onThemeChanged: vi.fn(() => () => {})
+    onThemeChanged: vi.fn(() => () => {}),
+    isPinned: vi.fn(async () => false),
+    setPinned: vi.fn(async (on: boolean) => on),
+    resizeBy: vi.fn(async () => {})
   }
   vi.stubGlobal('clipper', api)
 })

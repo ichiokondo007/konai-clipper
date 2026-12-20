@@ -38,6 +38,7 @@ const mono = 'font-mono text-[13px] leading-[1.55] whitespace-pre-wrap break-all
 
 function Content({ item }: { item: Item }): React.JSX.Element {
   const text = item.text ?? item.title
+  if (item.category === 'cli' && item.kind === 'text') return <pre className={`${mono} w-full`}>{text}</pre>
   switch (item.kind) {
     case 'image':
       return item.imagePath ? (

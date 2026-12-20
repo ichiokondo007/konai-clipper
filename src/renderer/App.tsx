@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CardGrid, useColumns } from './components/CardGrid'
+import { TitleBar } from './components/TitleBar'
+import { ResizeGrip } from './components/ResizeGrip'
 import { Rail } from './components/Rail'
 import { SearchBar } from './components/SearchBar'
 import { TabBar, type Tab } from './components/TabBar'
@@ -174,6 +176,7 @@ export default function App(): React.JSX.Element {
 
   return (
     <div className="flex h-screen flex-col bg-bg text-text">
+      <TitleBar />
       <header className="flex items-center gap-3 border-b border-border px-3 py-2">
         <TabBar tab={tab} onChange={setTab} />
         <SearchBar ref={searchRef} value={query} onChange={setQuery} />
@@ -190,6 +193,7 @@ export default function App(): React.JSX.Element {
             items={items}
             selectedIndex={selectedIndex}
             onSelect={setSelectedIndex}
+            onDelete={deleteItem}
             columns={columns}
             onContextMenu={(i, e) => {
               e.preventDefault()
@@ -227,6 +231,7 @@ export default function App(): React.JSX.Element {
       )}
       {notice !== null && <Toast id={notice.id} message={notice.message} stacked onExpire={expireNotice} />}
       {deletedId !== null && <Toast id={deletedId} onUndo={undoDelete} onExpire={expireToast} />}
+      <ResizeGrip />
     </div>
   )
 }

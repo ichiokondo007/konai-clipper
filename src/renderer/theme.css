@@ -13,6 +13,14 @@
   --hl-number: #f0b27a;
   --hl-comment: #6c6f7d;
   --hl-title: #7cb7ff;
+  --cat-text: #a9b0c4;
+  --cat-cli: #7ee0a0;
+  --cat-url: #7cb7ff;
+  --cat-notion: #f0a8c8;
+  --cat-file: #f0c070;
+  --cat-folder: #e8b060;
+  --cat-image: #c4a7ff;
+  --cat-other: #aeb4c4;
   color-scheme: dark;
 }
 
@@ -30,6 +38,14 @@
   --hl-number: #b45f12;
   --hl-comment: #9a9cab;
   --hl-title: #1f5fbf;
+  --cat-text: #4a5068;
+  --cat-cli: #16693a;
+  --cat-url: #1a56ae;
+  --cat-notion: #9c2c62;
+  --cat-file: #7a4f00;
+  --cat-folder: #8f4a10;
+  --cat-image: #6a3fc0;
+  --cat-other: #5a5f70;
   color-scheme: light;
 }
 
@@ -42,6 +58,14 @@
   --color-muted: var(--muted);
   --color-accent: var(--accent);
   --color-tab-on: var(--tab-on);
+  --color-cat-text: var(--cat-text);
+  --color-cat-cli: var(--cat-cli);
+  --color-cat-url: var(--cat-url);
+  --color-cat-notion: var(--cat-notion);
+  --color-cat-file: var(--cat-file);
+  --color-cat-folder: var(--cat-folder);
+  --color-cat-image: var(--cat-image);
+  --color-cat-other: var(--cat-other);
   --font-sans: system-ui, 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic UI', sans-serif;
   --font-mono: ui-monospace, 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
 }

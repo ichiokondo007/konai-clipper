@@ -11,12 +11,13 @@ interface CardGridProps {
   items: Item[]
   selectedIndex: number
   onSelect: (index: number) => void
+  onDelete: (item: Item) => void
   columns: 3 | 4
   onContextMenu: (index: number, e: React.MouseEvent) => void
 }
 
 export const CardGrid = forwardRef<HTMLDivElement, CardGridProps>(function CardGrid(
-  { items, selectedIndex, onSelect, columns, onContextMenu },
+  { items, selectedIndex, onSelect, onDelete, columns, onContextMenu },
   outerRef
 ) {
   const ref = useRef<HTMLDivElement>(null)
@@ -44,7 +45,7 @@ export const CardGrid = forwardRef<HTMLDivElement, CardGridProps>(function CardG
             </div>
           }
         >
-          <Card item={item} selected={i === selectedIndex} onClick={() => onSelect(i)} onContextMenu={(e) => onContextMenu(i, e)} />
+          <Card item={item} selected={i === selectedIndex} onClick={() => onSelect(i)} onDelete={() => onDelete(item)} onContextMenu={(e) => onContextMenu(i, e)} />
         </ErrorBoundary>
       ))}
     </div>

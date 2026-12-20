@@ -7,6 +7,10 @@ const LANG_NAMES: Record<string, string> = {
   markdown: 'Markdown', diff: 'Diff', ini: 'INI', kotlin: 'Kotlin', swift: 'Swift'
 }
 
+function langName(lang: string): string {
+  return LANG_NAMES[lang] ?? lang.charAt(0).toUpperCase() + lang.slice(1)
+}
+
 export function kindLabel(item: Pick<Item, 'kind' | 'lang'>): string {
   switch (item.kind) {
     case 'text': return 'テキスト'
@@ -16,6 +20,30 @@ export function kindLabel(item: Pick<Item, 'kind' | 'lang'>): string {
     case 'file': return 'ファイル'
     case 'code':
       if (!item.lang) return 'コード'
-      return LANG_NAMES[item.lang] ?? item.lang.charAt(0).toUpperCase() + item.lang.slice(1)
+      return langName(item.lang)
   }
+}
+
+/** カードの色帯に出す補足（画像の寸法、件数、言語名、文字数）。無ければ null。 */
+export function cardDetail(item: Item): string | null {
+  switch (item.category) {
+    case 'image':
+      return item.width && item.height ? `${item.width}×${item.height}` : null
+    case 'file':
+    case 'folder': {
+      const n = item.filePaths?.length ?? 0
+      return n > 1 ? `${n} 件` : null
+    }
+    case 'cli':
+      if (item.kind === 'code' && item.lang) return langName(item.lang)
+      return charCount(item)
+    case 'text':
+      return charCount(item)
+    default:
+      return null
+  }
+}
+
+function charCount(item: Item): string {
+  return `${[...(item.text ?? item.title)].length} 文字`
 }

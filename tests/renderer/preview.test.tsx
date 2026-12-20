@@ -26,7 +26,10 @@ beforeEach(() => {
     fileUrl: (p: string) => `url:${p}`,
     onShown: vi.fn(() => () => {}),
     onItemsChanged: vi.fn(() => () => {}),
-    onThemeChanged: vi.fn(() => () => {})
+    onThemeChanged: vi.fn(() => () => {}),
+    isPinned: vi.fn(async () => false),
+    setPinned: vi.fn(async (on: boolean) => on),
+    resizeBy: vi.fn(async () => {})
   }
   vi.stubGlobal('clipper', api)
 })
