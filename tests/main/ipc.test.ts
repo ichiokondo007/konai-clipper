@@ -6,6 +6,8 @@ const { createHandlers } = await import('../../src/main/ipc')
 
 const item = { id: 7, contentHash: 'hash7' } as Item
 
+const fakeCounts = { all: 3, text: 1, cli: 0, url: 2, notion: 0, file: 0, folder: 0, image: 0, other: 0 }
+
 function setup(found: Item | null = item) {
   const calls: string[] = []
   const repo = {
@@ -16,6 +18,7 @@ function setup(found: Item | null = item) {
     }),
     get: vi.fn(() => found),
     markUsed: vi.fn((id: number) => void calls.push(`markUsed:${id}`)),
+    countByCategory: vi.fn(() => fakeCounts),
     softDelete: vi.fn(),
     restore: vi.fn()
   }
@@ -27,8 +30,9 @@ function setup(found: Item | null = item) {
   const hideWindow = vi.fn(() => void calls.push('hide'))
   const notifyChanged = vi.fn(() => void calls.push('changed'))
   const getSettings = vi.fn()
-  const h = createHandlers({ repo, watcher, writeItem, hideWindow, notifyChanged, getSettings })
-  return { h, calls, repo, writeItem }
+  const updateSettings = vi.fn()
+  const h = createHandlers({ repo, watcher, writeItem, hideWindow, notifyChanged, getSettings, updateSettings })
+  return { h, calls, repo, writeItem, updateSettings }
 }
 
 describe('ipc handlers', () => {
@@ -86,5 +90,25 @@ describe('ipc handlers', () => {
     expect(h.search({ text: 'a', tab: 'history', limit: 5 })).toEqual([item])
     expect(repo.softDelete).toHaveBeenCalledWith(3)
     expect(repo.restore).toHaveBeenCalledWith(3)
+  })
+  test('counts delegates to repo.countByCategory with the tab', () => {
+    const { h, repo } = setup()
+    expect(h.counts('snippets')).toBe(fakeCounts)
+    expect(repo.countByCategory).toHaveBeenCalledWith('snippets')
+  })
+  test('updateUi passes only sidebarOpen/infoOpen booleans to updateSettings', () => {
+    const { h, updateSettings } = setup()
+    h.updateUi({ sidebarOpen: false, infoOpen: 'x', theme: 'dark', windowBounds: { x: 0 } } as never)
+    expect(updateSettings).toHaveBeenCalledTimes(1)
+    expect(updateSettings).toHaveBeenCalledWith({ sidebarOpen: false })
+    h.updateUi({ infoOpen: true, sidebarOpen: true })
+    expect(updateSettings).toHaveBeenLastCalledWith({ sidebarOpen: true, infoOpen: true })
+  })
+  test('updateUi with nothing valid does not call updateSettings', () => {
+    const { h, updateSettings } = setup()
+    h.updateUi({ sidebarOpen: 1, theme: 'dark' } as never)
+    h.updateUi({} as never)
+    h.updateUi(null as never)
+    expect(updateSettings).not.toHaveBeenCalled()
   })
 })

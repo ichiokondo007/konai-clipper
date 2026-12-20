@@ -28,6 +28,8 @@ export interface Item {
 
 export interface SearchQuery { text: string; tab: 'history' | 'snippets'; limit: number; category?: Category } // category 未指定 = すべて
 
+export interface WindowBounds { x: number; y: number; width: number; height: number }
+
 export type ThemeSetting = 'system' | 'dark' | 'light'
 export interface Settings {
   theme: ThemeSetting                  // 既定 'system'
@@ -37,7 +39,12 @@ export interface Settings {
   maxDays: number                      // 既定 90
   paused: boolean                      // 既定 false
   autostart: boolean                   // 既定 true
+  windowBounds: WindowBounds | null    // 既定 null（保存された位置・サイズ）
+  sidebarOpen: boolean                 // 既定 true
+  infoOpen: boolean                    // 既定 true
 }
+
+export type UiPatch = Partial<Pick<Settings, 'sidebarOpen' | 'infoOpen'>>
 
 /** ok=false: 何も書き込めなかった（元ファイルが無い等）。ウィンドウは閉じず、並び順も変えない */
 export interface CopyResult { ok: boolean; reason?: 'write' | 'invalid' } // write: 書き込めなかった / invalid: 入力が不正（空・大きすぎ）
@@ -48,6 +55,8 @@ export interface ClipperApi {
   copyText(text: string): Promise<CopyResult>  // 変換結果をテキスト項目として保存 → コピー → ウィンドウを閉じる
   deleteItem(id: number): Promise<void>        // 論理削除
   restoreItem(id: number): Promise<void>       // 削除の取り消し
+  countByCategory(tab: 'history' | 'snippets'): Promise<CategoryCounts>
+  updateUi(patch: UiPatch): Promise<void>      // サイドバー・INFO の開閉を保存
   hideWindow(): Promise<void>
   getSettings(): Promise<Settings>
   fileUrl(path: string): string                // 画像表示用 'clip-file://' URL

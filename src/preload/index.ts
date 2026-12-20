@@ -16,6 +16,8 @@ const api: ClipperApi = {
   copyText: (text) => ipcRenderer.invoke('items:copyText', text),
   deleteItem: (id) => ipcRenderer.invoke('items:delete', id),
   restoreItem: (id) => ipcRenderer.invoke('items:restore', id),
+  countByCategory: (tab) => ipcRenderer.invoke('items:counts', tab),
+  updateUi: (patch) => ipcRenderer.invoke('settings:updateUi', patch),
   hideWindow: () => ipcRenderer.invoke('window:hide'),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   fileUrl,

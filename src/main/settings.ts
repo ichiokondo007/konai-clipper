@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import type { Settings } from '@shared/types'
+import type { Settings, WindowBounds } from '@shared/types'
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'system',
@@ -9,7 +9,10 @@ export const DEFAULT_SETTINGS: Settings = {
   maxItems: 10000,
   maxDays: 90,
   paused: false,
-  autostart: true
+  autostart: true,
+  windowBounds: null,
+  sidebarOpen: true,
+  infoOpen: true
 }
 
 const THEMES = ['system', 'dark', 'light'] as const
@@ -20,6 +23,16 @@ const positiveInt = (v: unknown, fallback: number): number =>
 
 const oneOf = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T =>
   allowed.includes(v as T) ? (v as T) : fallback
+
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+function validBounds(v: unknown): WindowBounds | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const b = v as Record<string, unknown>
+  if (!finite(b.x) || !finite(b.y) || !finite(b.width) || !finite(b.height)) return null
+  if (b.width < 1 || b.height < 1) return null
+  return { x: b.x, y: b.y, width: b.width, height: b.height }
+}
 
 /** 無い・壊れている・値が不正な場合は項目ごとに既定値で補う。 */
 export function loadSettings(file: string): Settings {
@@ -38,7 +51,10 @@ export function loadSettings(file: string): Settings {
     maxItems: positiveInt(raw.maxItems, d.maxItems),
     maxDays: positiveInt(raw.maxDays, d.maxDays),
     paused: typeof raw.paused === 'boolean' ? raw.paused : d.paused,
-    autostart: typeof raw.autostart === 'boolean' ? raw.autostart : d.autostart
+    autostart: typeof raw.autostart === 'boolean' ? raw.autostart : d.autostart,
+    windowBounds: validBounds(raw.windowBounds),
+    sidebarOpen: typeof raw.sidebarOpen === 'boolean' ? raw.sidebarOpen : d.sidebarOpen,
+    infoOpen: typeof raw.infoOpen === 'boolean' ? raw.infoOpen : d.infoOpen
   }
 }
 

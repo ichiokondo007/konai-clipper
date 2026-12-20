@@ -34,6 +34,7 @@ const debug = (...a: unknown[]): void => {
   }
 }
 const HOUR_MS = 3_600_000
+const TRAY_KEYS: (keyof Settings)[] = ['theme', 'hotkeyMode', 'accelerator', 'paused', 'autostart']
 
 registerClipScheme() // must run before app ready
 const launches = createLaunchQueue<string[]>()
@@ -74,14 +75,42 @@ function start(): void {
   })
   watcher.start()
 
+  // tray・IPC（・Task 3 のウィンドウ）から共用。値が変わらないキーでは副作用を起こさない
+  const updateSettings = (patch: Partial<Settings>): void => {
+    const prev = settings
+    const next = { ...settings, ...patch }
+    const changed = (Object.keys(patch) as (keyof Settings)[]).filter((k) => JSON.stringify(prev[k]) !== JSON.stringify(next[k]))
+    if (changed.length === 0) return
+    settings = next
+    saveSettings(paths.settings, settings)
+    if (changed.includes('theme')) applyTheme()
+    if (changed.includes('autostart')) applyAutostart()
+    if (changed.some((k) => TRAY_KEYS.includes(k))) tray.refresh()
+    onSettingsChanged(settings, prev)
+  }
+
   createMainWindow({ getTheme: () => resolveTheme(settings.theme, nativeTheme.shouldUseDarkColors) })
+  // 既存行の種別を 1 バッチずつ埋める（起動を止めない）
+  const backfill = (filled: number): void => {
+    setImmediate(() => {
+      try {
+        const n = repo.backfillCategories()
+        if (n > 0) return backfill(filled + n)
+        if (filled > 0) notifyChanged()
+      } catch (err) {
+        debug('backfill failed', err)
+      }
+    })
+  }
+  backfill(0)
   registerIpc({
     repo,
     watcher,
     writeItem: (item) => writeItem(item, { port, platform: process.platform }),
     hideWindow,
     getSettings: () => settings,
-    notifyChanged
+    notifyChanged,
+    updateSettings
   })
 
   let disposeHotkey = setupHotkey(settings, toggleWindow, debug)
@@ -96,15 +125,7 @@ function start(): void {
   }
   const tray = createTray({
     getSettings: () => settings,
-    update: (patch) => {
-      const prev = settings
-      settings = { ...settings, ...patch }
-      saveSettings(paths.settings, settings)
-      if (patch.theme !== undefined) applyTheme()
-      if (patch.autostart !== undefined) applyAutostart()
-      tray.refresh()
-      onSettingsChanged(settings, prev)
-    },
+    update: updateSettings,
     show: showWindow,
     toggle: toggleWindowFromTray
   })
