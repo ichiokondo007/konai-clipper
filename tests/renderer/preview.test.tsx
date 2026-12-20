@@ -361,3 +361,18 @@ test('image file preview shows the thumbnail with zoom tools but no save button'
   fireEvent.keyDown(grid, { key: '+' })
   expect(img().style.transform).toContain('scale(1.5)')
 })
+
+test('INFO shows the folder path for snippets', async () => {
+  api.listFolders = vi.fn(async () => [{ id: 1, parentId: null, name: 'Dev' }, { id: 2, parentId: 1, name: 'SQL' }])
+  items = [item(1, { isSnippet: true, folderId: 2 }), item(2, { isSnippet: true }), item(3)]
+  const grid = await toGrid(await setup())
+  await screen.findByRole('button', { name: /^SQL/ })
+  fireEvent.keyDown(grid, { key: ' ' })
+  const rows = (): Record<string, string> =>
+    Object.fromEntries(within(screen.getByTestId('preview-info')).getAllByRole('term').map((dt) => [dt.textContent, dt.nextElementSibling?.textContent ?? '']))
+  expect(rows()['区分']).toBe('Dev/SQL')
+  fireEvent.keyDown(grid, { key: 'ArrowRight' })
+  expect(rows()['区分']).toBe('区分なし')
+  fireEvent.keyDown(grid, { key: 'ArrowRight' })
+  expect(rows()).not.toHaveProperty('区分')
+})

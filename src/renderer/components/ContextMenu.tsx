@@ -13,11 +13,14 @@ interface ContextMenuProps {
   onCopy: () => void
   onTogglePin: () => void
   onConvert: (to: OutputFormat) => void
+  /** 履歴タブ: スニペットに登録…、スニペットタブ: 区分を変更… */
+  onSnippet: () => void
+  onUnsnippet: () => void
   onDelete: () => void
   onClose: () => void
 }
 
-type TopId = 'preview' | 'copy' | 'pin' | 'convert' | 'delete'
+type TopId = 'preview' | 'copy' | 'pin' | 'convert' | 'snippet' | 'unsnippet' | 'delete'
 
 const FORMATS: { to: OutputFormat; label: string }[] = [
   { to: 'markdown', label: 'Markdown 表' },
@@ -63,15 +66,15 @@ function Row({ label, hint, arrow, disabled, active, expanded, onHover, onClick 
   )
 }
 
-export function ContextMenu({ x, y, item, tab, onPreview, onCopy, onTogglePin, onConvert, onDelete, onClose }: ContextMenuProps): React.JSX.Element {
+export function ContextMenu({ x, y, item, tab, onPreview, onCopy, onTogglePin, onConvert, onSnippet, onUnsnippet, onDelete, onClose }: ContextMenuProps): React.JSX.Element {
   const table = useMemo(() => tableOf(item), [item])
   const rootRef = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ x, y })
   const [flip, setFlip] = useState(false)
   const topEnabled: TopId[] = useMemo(
     () =>
-      (['preview', 'copy', 'pin', 'convert', 'delete'] as TopId[]).filter(
-        (id) => (id !== 'convert' || table !== null) && (id !== 'pin' || tab === 'history')
+      (['preview', 'copy', 'pin', 'convert', 'snippet', 'unsnippet', 'delete'] as TopId[]).filter(
+        (id) => (id !== 'convert' || table !== null) && (id !== 'pin' || tab === 'history') && (id !== 'unsnippet' || tab === 'snippets')
       ),
     [table, tab]
   )
@@ -146,6 +149,8 @@ export function ContextMenu({ x, y, item, tab, onPreview, onCopy, onTogglePin, o
         if (s.top === 'preview') return run(onPreview)
         if (s.top === 'copy') return run(onCopy)
         if (s.top === 'pin') return run(onTogglePin)
+        if (s.top === 'snippet') return run(onSnippet)
+        if (s.top === 'unsnippet') return run(onUnsnippet)
         if (s.top === 'delete') return run(onDelete)
         return openSub()
       }
@@ -153,7 +158,7 @@ export function ContextMenu({ x, y, item, tab, onPreview, onCopy, onTogglePin, o
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [subEnabled, topEnabled, onPreview, onCopy, onTogglePin, onConvert, onDelete, onClose])
+  }, [subEnabled, topEnabled, onPreview, onCopy, onTogglePin, onConvert, onSnippet, onUnsnippet, onDelete, onClose])
 
   // メニュー外のクリックで閉じる
   useEffect(() => {
@@ -230,6 +235,16 @@ export function ContextMenu({ x, y, item, tab, onPreview, onCopy, onTogglePin, o
           </div>
         )}
       </div>
+      <Row
+        label={tab === 'history' ? 'スニペットに登録…' : '区分を変更…'}
+        hint="Ctrl+S"
+        active={top === 'snippet'}
+        onHover={() => hoverTop('snippet')}
+        onClick={() => run(onSnippet)}
+      />
+      {tab === 'snippets' && (
+        <Row label="スニペットから外す" active={top === 'unsnippet'} onHover={() => hoverTop('unsnippet')} onClick={() => run(onUnsnippet)} />
+      )}
       <div className="my-1 border-t border-border" />
       <Row label="削除" hint="Delete" active={top === 'delete'} onHover={() => hoverTop('delete')} onClick={() => run(onDelete)} />
     </div>

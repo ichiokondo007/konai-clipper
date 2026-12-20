@@ -276,3 +276,16 @@ test('the snippets tab menu has no pin entry', async () => {
   expect(menus()).toHaveLength(1)
   expect(screen.queryByRole('menuitem', { name: /ピン/ })).toBeNull()
 })
+
+test('keyboard: スニペットに登録… sits just above 削除 and Enter opens the picker', async () => {
+  await cards()
+  const grid = await toGrid()
+  fireEvent.keyDown(grid, { key: 'F10', shiftKey: true })
+  fireEvent.keyDown(window, { key: 'ArrowUp' }) // 削除
+  fireEvent.keyDown(window, { key: 'ArrowUp' }) // スニペットに登録…
+  expect(entry('スニペットに登録…').getAttribute('data-active')).toBe('true')
+  pressWithFlush('Enter')
+  expect(menus()).toHaveLength(0)
+  expect(screen.getByRole('dialog', { name: 'スニペットに登録' })).toBeTruthy()
+  expect(api.deleteItem).not.toHaveBeenCalled()
+})

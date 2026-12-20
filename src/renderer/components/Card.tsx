@@ -5,6 +5,7 @@ import { CATEGORY_LABELS } from '@shared/category'
 import { cardDetail, isCommandText } from '../lib/kind'
 import { relativeTime } from '../lib/time'
 import { tableOf } from '../lib/tableOf'
+import { ITEM_DRAG_TYPE } from '../lib/dropGuard'
 
 interface CardProps {
   item: Item
@@ -97,6 +98,11 @@ export function Card({ item, selected, onClick, onDelete, onCopy, showPin, onTog
   return (
     <div
       data-testid="card"
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.setData(ITEM_DRAG_TYPE, String(item.id))
+        e.dataTransfer.effectAllowed = 'move'
+      }}
       onClick={onClick}
       onContextMenu={onContextMenu}
       className={[

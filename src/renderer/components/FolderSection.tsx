@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Folder, FolderCounts, FolderFilter } from '@shared/types'
 import { folderTree, MAX_FOLDER_DEPTH, subtreeCount, type FolderNode } from '@shared/folder'
+import { ITEM_DRAG_TYPE } from '../lib/dropGuard'
 
 interface Props {
   folders: Folder[]
@@ -10,22 +11,49 @@ interface Props {
   onCreate: (parentId: number | null) => void
   onRename: (folder: Folder) => void
   onDelete: (folder: Folder) => void
-  /** 区分へのドロップ（Task 7 で配線する） */
+  /** カードを区分（「区分なし」は null）へドロップした */
   onDropItem: (itemId: number, folderId: number | null) => void
 }
 
 const INDENT = 12
 
 const rowClass = (isSelected: boolean, count: number | undefined): string =>
-  `flex min-w-0 flex-1 items-center gap-1 rounded-md py-1.5 pr-2 text-[12px] hover:bg-surface ${isSelected ? 'bg-surface' : ''} ${
-    count === 0 ? 'text-muted' : 'text-text'
-  }`
+  `flex min-w-0 flex-1 items-center gap-1 rounded-md py-1.5 pr-2 text-[12px] hover:bg-surface data-[drop-target]:bg-surface data-[drop-target]:ring-1 data-[drop-target]:ring-inset data-[drop-target]:ring-accent ${
+    isSelected ? 'bg-surface' : ''
+  } ${count === 0 ? 'text-muted' : 'text-text'}`
+
+type DropKey = number | 'none'
+
+const isItemDrag = (e: React.DragEvent): boolean => [...(e.dataTransfer?.types ?? [])].includes(ITEM_DRAG_TYPE)
 
 /** サイドバーの「区分」欄。ツリー・件数・＋・右クリックメニュー */
-export function FolderSection({ folders, counts, selected, onSelect, onCreate, onRename, onDelete }: Props): React.JSX.Element {
+export function FolderSection({ folders, counts, selected, onSelect, onCreate, onRename, onDelete, onDropItem }: Props): React.JSX.Element {
   const tree = useMemo(() => folderTree(folders), [folders])
   const [closed, setClosed] = useState<ReadonlySet<number>>(new Set())
   const [menu, setMenu] = useState<{ x: number; y: number; node: FolderNode } | null>(null)
+  const [dropTarget, setDropTarget] = useState<DropKey | null>(null)
+
+  // カードのドラッグ（ITEM_DRAG_TYPE）だけ受け付ける。ファイルや文字は preventDefault せず、dropGuard に任せる
+  const dropProps = (key: DropKey): React.HTMLAttributes<HTMLElement> & { 'data-drop-target'?: 'true' } => ({
+    'data-drop-target': dropTarget === key ? 'true' : undefined,
+    onDragOver: (e) => {
+      if (!isItemDrag(e)) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'move'
+      setDropTarget(key)
+    },
+    onDragLeave: (e) => {
+      if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
+      setDropTarget((cur) => (cur === key ? null : cur))
+    },
+    onDrop: (e) => {
+      setDropTarget(null)
+      if (!isItemDrag(e)) return
+      e.preventDefault()
+      const id = Number(e.dataTransfer.getData(ITEM_DRAG_TYPE))
+      if (Number.isInteger(id) && id > 0) onDropItem(id, key === 'none' ? null : key)
+    }
+  })
 
   const toggle = (id: number): void =>
     setClosed((s) => {
@@ -62,6 +90,7 @@ export function FolderSection({ folders, counts, selected, onSelect, onCreate, o
               setMenu({ x: e.clientX, y: e.clientY, node })
             }}
             aria-current={selected === folder.id ? 'true' : undefined}
+            {...dropProps(folder.id)}
             title={folder.name}
             className={rowClass(selected === folder.id, count)}
             style={{ paddingLeft: (depth - 1) * INDENT + 18 }}
@@ -94,6 +123,7 @@ export function FolderSection({ folders, counts, selected, onSelect, onCreate, o
         tabIndex={-1}
         onClick={() => onSelect('none')}
         aria-current={selected === 'none' ? 'true' : undefined}
+        {...dropProps('none')}
         className={rowClass(selected === 'none', counts?.none)}
         style={{ paddingLeft: 18 }}
       >

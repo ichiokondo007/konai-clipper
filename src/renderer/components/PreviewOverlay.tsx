@@ -17,6 +17,8 @@ interface PreviewOverlayProps {
   onSave: () => void
   onPrev: () => void
   onNext: () => void
+  /** スニペットのときだけ渡す。INFO 欄に「区分」行を出す */
+  folderLabel?: string
 }
 
 const FIT_VIEW: View = { scale: 'fit', rotation: 0 }
@@ -180,8 +182,9 @@ function ImageStage({ src, alt, initialSize, view, offset, onFitChange, onWheelS
   )
 }
 
-function InfoPane({ item }: { item: Item }): React.JSX.Element {
+function InfoPane({ item, folderLabel }: { item: Item; folderLabel?: string }): React.JSX.Element {
   const rows: [string, React.ReactNode][] = [['種別', CATEGORY_LABELS[item.category]]]
+  if (folderLabel !== undefined) rows.push(['区分', folderLabel])
   const text = item.text ?? item.title
   const chars = `${[...text].length} 文字`
   const detail = cardDetail(item)
@@ -253,7 +256,7 @@ function ToolButton({ label, onClick, children, disabled = false, pressed, class
 
 /** Quick Look 風のプレビュー。移動・閉じる・コピーは useKeyboard、拡大縮小・回転・INFO のキーはここで受ける。 */
 export function PreviewOverlay(props: PreviewOverlayProps): React.JSX.Element {
-  const { item, hasPrev, hasNext, infoOpen, onToggleInfo, onClose, onCopy, onSave, onPrev, onNext } = props
+  const { item, hasPrev, hasNext, infoOpen, onToggleInfo, onClose, onCopy, onSave, onPrev, onNext, folderLabel } = props
   const src = imageSource(item)
   const [view, setView] = useState<View>(FIT_VIEW)
   const [offset, setOffset] = useState(NO_OFFSET)
@@ -362,7 +365,7 @@ export function PreviewOverlay(props: PreviewOverlayProps): React.JSX.Element {
               <Content item={item} />
             </div>
           )}
-          {infoOpen && <InfoPane item={item} />}
+          {infoOpen && <InfoPane item={item} folderLabel={folderLabel} />}
         </div>
         <div className="flex items-center justify-between gap-3 border-t border-border px-3 py-1.5 text-[11px] text-muted">
           <span className="flex min-w-0 items-center gap-1">

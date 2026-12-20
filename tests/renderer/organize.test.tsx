@@ -49,7 +49,11 @@ beforeEach(() => {
     setItemPinned: vi.fn(async () => {}),
     createFolder: vi.fn(async (name: string, parentId: number | null) => ({ ok: true, folder: { id: 9, parentId, name } })),
     renameFolder: vi.fn(async (id: number, name: string) => ({ ok: true, folder: { id, parentId: null, name } })),
-    deleteFolder: vi.fn(async () => 0)
+    deleteFolder: vi.fn(async () => 0),
+    makeSnippet: vi.fn(async (id: number) => ({ id, wasPinned: false, lastUsedAt: 1 })),
+    undoSnippet: vi.fn(async () => {}),
+    unsnippet: vi.fn(async () => {}),
+    moveToFolder: vi.fn(async () => true)
   }
   vi.stubGlobal('clipper', api)
 })
@@ -288,4 +292,194 @@ test('depth errors from the API are shown in the dialog', async () => {
   fireEvent.change(input, { target: { value: 'X' } })
   fireEvent.keyDown(input, { key: 'Enter' })
   expect(await screen.findByText('区分は 3 段までです')).toBeTruthy()
+})
+
+const ITEM_TYPE = 'application/x-konai-item'
+const picker = (): HTMLElement => screen.getByRole('listbox', { name: '区分' })
+
+test('Ctrl+S → pick Dev → makeSnippet(id, 1), toast with undo calls undoSnippet', async () => {
+  withFolders()
+  const grid = await toGrid(await setup())
+  await screen.findByRole('button', { name: /^Dev/ })
+  fireEvent.keyDown(grid, { key: 'ArrowRight' })
+  api.makeSnippet.mockResolvedValue({ id: 2, wasPinned: false, lastUsedAt: 5 })
+  fireEvent.keyDown(grid, { key: 's', ctrlKey: true })
+  expect(screen.getByRole('dialog', { name: 'スニペットに登録' })).toBeTruthy()
+  fireEvent.keyDown(picker(), { key: 'ArrowDown' }) // 区分なし → Dev
+  fireEvent.keyDown(picker(), { key: 'Enter' })
+  expect(api.makeSnippet).toHaveBeenCalledWith(2, 1)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(await screen.findByText('スニペットに登録しました（Dev）')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '元に戻す' }))
+  expect(api.undoSnippet).toHaveBeenCalledWith({ id: 2, wasPinned: false, lastUsedAt: 5 })
+  await waitFor(() => expect(screen.queryByText('スニペットに登録しました（Dev）')).toBeNull())
+})
+
+test('registering into a nested folder shows its path; 区分なし says so; failure shows a notice', async () => {
+  withFolders()
+  const grid = await toGrid(await setup())
+  await screen.findByRole('button', { name: /^SQL/ })
+  fireEvent.keyDown(grid, { key: 's', ctrlKey: true })
+  fireEvent.doubleClick(screen.getByRole('option', { name: 'SQL' }))
+  expect(await screen.findByText('スニペットに登録しました（Dev/SQL）')).toBeTruthy()
+  fireEvent.keyDown(grid, { key: 's', ctrlKey: true })
+  fireEvent.keyDown(picker(), { key: 'Enter' })
+  expect(await screen.findByText('スニペットに登録しました（区分なし）')).toBeTruthy()
+  api.makeSnippet.mockResolvedValue(null)
+  fireEvent.keyDown(grid, { key: 's', ctrlKey: true })
+  fireEvent.keyDown(picker(), { key: 'Enter' })
+  expect(await screen.findByText('登録できませんでした')).toBeTruthy()
+})
+
+test('keys in the picker do not reach the grid', async () => {
+  const grid = await toGrid(await setup())
+  fireEvent.keyDown(grid, { key: 's', ctrlKey: true })
+  fireEvent.keyDown(picker(), { key: 'Delete' })
+  fireEvent.keyDown(picker(), { key: ' ' })
+  fireEvent.keyDown(picker(), { key: 'j' })
+  fireEvent.keyDown(picker(), { key: 'Enter' })
+  expect(api.deleteItem).not.toHaveBeenCalled()
+  expect(api.copyItem).not.toHaveBeenCalled()
+  expect(api.makeSnippet).toHaveBeenCalledTimes(1)
+})
+
+test('a new undo toast replaces the delete undo toast', async () => {
+  const grid = await toGrid(await setup())
+  fireEvent.keyDown(grid, { key: 'Delete' })
+  expect(await screen.findByText('削除しました')).toBeTruthy()
+  fireEvent.keyDown(grid, { key: 's', ctrlKey: true })
+  fireEvent.keyDown(picker(), { key: 'Enter' })
+  expect(await screen.findByText('スニペットに登録しました（区分なし）')).toBeTruthy()
+  expect(screen.queryByText('削除しました')).toBeNull()
+  expect(screen.getAllByRole('button', { name: '元に戻す' })).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: '元に戻す' }))
+  expect(api.undoSnippet).toHaveBeenCalledTimes(1)
+  expect(api.restoreItem).not.toHaveBeenCalled()
+
+  // 逆の順でも、新しいほう（削除）が残る
+  fireEvent.keyDown(grid, { key: 's', ctrlKey: true })
+  fireEvent.keyDown(picker(), { key: 'Enter' })
+  await screen.findByText('スニペットに登録しました（区分なし）')
+  fireEvent.keyDown(grid, { key: 'Delete' })
+  expect(await screen.findByText('削除しました')).toBeTruthy()
+  expect(screen.queryByText('スニペットに登録しました（区分なし）')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '元に戻す' }))
+  expect(api.restoreItem).toHaveBeenCalledTimes(1)
+  expect(api.undoSnippet).toHaveBeenCalledTimes(1)
+})
+
+async function toSnippets(): Promise<void> {
+  fireEvent.click(tab('スニペット'))
+  await waitFor(() => expect(api.search).toHaveBeenLastCalledWith(expect.objectContaining({ tab: 'snippets' })))
+}
+
+test('snippet tab menu: 区分を変更… calls moveToFolder, スニペットから外す calls unsnippet', async () => {
+  withFolders()
+  items = [item(5, { isSnippet: true, folderId: 1 }), item(6, { isSnippet: true })]
+  await setup()
+  await screen.findByRole('button', { name: /^SQL/ })
+  await toSnippets()
+  fireEvent.contextMenu(screen.getAllByTestId('card')[0])
+  expect(screen.getByRole('menuitem', { name: /区分を変更…/ }).textContent).toContain('Ctrl+S')
+  fireEvent.click(screen.getByRole('menuitem', { name: /区分を変更…/ }))
+  expect(screen.getByRole('dialog', { name: '区分を変更' })).toBeTruthy()
+  expect(screen.getByRole('option', { name: 'Dev' }).getAttribute('aria-selected')).toBe('true')
+  fireEvent.doubleClick(screen.getByRole('option', { name: 'SQL' }))
+  await waitFor(() => expect(api.moveToFolder).toHaveBeenCalledWith(5, 2))
+  expect(api.makeSnippet).not.toHaveBeenCalled()
+
+  fireEvent.contextMenu(screen.getAllByTestId('card')[1])
+  fireEvent.click(screen.getByRole('menuitem', { name: /スニペットから外す/ }))
+  await waitFor(() => expect(api.unsnippet).toHaveBeenCalledWith(6))
+  expect(await screen.findByText('履歴に戻しました')).toBeTruthy()
+})
+
+test('Ctrl+S in the snippets tab opens 区分を変更 on the selected snippet', async () => {
+  items = [item(5, { isSnippet: true })]
+  const search = await setup()
+  await toSnippets()
+  fireEvent.keyDown(search, { key: 's', ctrlKey: true })
+  expect(screen.getByRole('dialog', { name: '区分を変更' })).toBeTruthy()
+  fireEvent.keyDown(picker(), { key: 'Enter' })
+  await waitFor(() => expect(api.moveToFolder).toHaveBeenCalledWith(5, null))
+})
+
+test('history menu: スニペットに登録… (Ctrl+S) above 削除, no スニペットから外す', async () => {
+  await setup()
+  fireEvent.contextMenu(screen.getAllByTestId('card')[0])
+  const labels = screen.getAllByRole('menuitem').map((m) => m.textContent)
+  const at = labels.findIndex((l) => l?.startsWith('スニペットに登録…'))
+  expect(at).toBeGreaterThan(-1)
+  expect(labels[at]).toContain('Ctrl+S')
+  expect(at).toBeLessThan(labels.findIndex((l) => l?.startsWith('削除')))
+  expect(screen.queryByRole('menuitem', { name: /スニペットから外す/ })).toBeNull()
+  fireEvent.click(screen.getByRole('menuitem', { name: /スニペットに登録…/ }))
+  expect(screen.getByRole('dialog', { name: 'スニペットに登録' })).toBeTruthy()
+})
+
+test('creating a folder in the picker reloads the sidebar and registers into it', async () => {
+  withFolders()
+  const grid = await toGrid(await setup())
+  await screen.findByRole('button', { name: /^Dev/ })
+  fireEvent.keyDown(grid, { key: 's', ctrlKey: true })
+  fireEvent.click(screen.getByRole('option', { name: 'Dev' }))
+  fireEvent.click(screen.getByRole('button', { name: '新しい区分（Dev の中）…' }))
+  const before = api.listFolders.mock.calls.length
+  api.listFolders.mockResolvedValue([DEV, SQL, { id: 9, parentId: 1, name: 'New' }])
+  const input = screen.getByRole('textbox', { name: '区分の名前' })
+  fireEvent.change(input, { target: { value: 'New' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await waitFor(() => expect(api.createFolder).toHaveBeenCalledWith('New', 1))
+  await waitFor(() => expect(api.listFolders.mock.calls.length).toBeGreaterThan(before))
+  await waitFor(() => expect(screen.getByRole('option', { name: 'New' }).getAttribute('aria-selected')).toBe('true'))
+  fireEvent.keyDown(picker(), { key: 'Enter' })
+  expect(api.makeSnippet).toHaveBeenCalledWith(1, 9)
+  expect(await screen.findByText('スニペットに登録しました（Dev/New）')).toBeTruthy()
+})
+
+function dt(types: string[], data: Record<string, string> = {}) {
+  return { types, getData: (t: string) => data[t] ?? '', dropEffect: 'none' }
+}
+
+test('cards are draggable and carry their id', async () => {
+  await setup()
+  const card = screen.getAllByTestId('card')[1]
+  expect(card.getAttribute('draggable')).toBe('true')
+  const setData = vi.fn()
+  fireEvent.dragStart(card, { dataTransfer: { setData, effectAllowed: 'all' } })
+  expect(setData).toHaveBeenCalledWith(ITEM_TYPE, '2')
+})
+
+test('dropping a card on a folder registers it; dropping a file does nothing', async () => {
+  withFolders()
+  await setup()
+  const dev = await screen.findByRole('button', { name: /^Dev/ })
+  // ファイル・文字のドロップは受け付けない
+  expect(fireEvent.dragOver(dev, { dataTransfer: dt(['Files']) })).toBe(true)
+  fireEvent.drop(dev, { dataTransfer: dt(['Files', 'text/plain'], { 'text/plain': '2' }) })
+  fireEvent.drop(folderRow('区分なし'), { dataTransfer: dt(['text/plain'], { 'text/plain': '2' }) })
+  expect(api.makeSnippet).not.toHaveBeenCalled()
+  expect(api.moveToFolder).not.toHaveBeenCalled()
+
+  // カードのドラッグなら受け付けて、行を強調する
+  expect(fireEvent.dragOver(dev, { dataTransfer: dt([ITEM_TYPE]) })).toBe(false)
+  expect(dev.getAttribute('data-drop-target')).toBe('true')
+  fireEvent.drop(dev, { dataTransfer: dt([ITEM_TYPE], { [ITEM_TYPE]: '2' }) })
+  expect(dev.getAttribute('data-drop-target')).toBeNull()
+  expect(api.makeSnippet).toHaveBeenCalledWith(2, 1)
+  expect(await screen.findByText('スニペットに登録しました（Dev）')).toBeTruthy()
+  expect(screen.getByRole('button', { name: '元に戻す' })).toBeTruthy()
+})
+
+test('dropping a snippet on 区分なし moves it', async () => {
+  withFolders()
+  items = [item(5, { isSnippet: true, folderId: 1 })]
+  await setup()
+  await screen.findByRole('button', { name: /^Dev/ })
+  await toSnippets()
+  const none = folderRow('区分なし')
+  expect(fireEvent.dragOver(none, { dataTransfer: dt([ITEM_TYPE]) })).toBe(false)
+  fireEvent.drop(none, { dataTransfer: dt([ITEM_TYPE], { [ITEM_TYPE]: '5' }) })
+  await waitFor(() => expect(api.moveToFolder).toHaveBeenCalledWith(5, null))
+  expect(api.makeSnippet).not.toHaveBeenCalled()
 })

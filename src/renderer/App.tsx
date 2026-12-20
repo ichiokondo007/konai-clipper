@@ -9,10 +9,11 @@ import { PreviewOverlay } from './components/PreviewOverlay'
 import { Toast } from './components/Toast'
 import { ContextMenu } from './components/ContextMenu'
 import { ConfirmDialog, FOLDER_ERROR_TEXT, NameDialog } from './components/Dialog'
+import { FolderPicker } from './components/FolderPicker'
 import { formatTable, type OutputFormat } from '@shared/table'
 import { tableOf } from './lib/tableOf'
 import type { Category, Folder, FolderFilter, FolderResult, Item } from '@shared/types'
-import { normalizeFolderName, subtreeCount, subtreeIds } from '@shared/folder'
+import { folderPath, normalizeFolderName, subtreeCount, subtreeIds } from '@shared/folder'
 import { useItems } from './hooks/useItems'
 import { useFolders } from './hooks/useFolders'
 import { useKeyboard } from './hooks/useKeyboard'
@@ -26,6 +27,10 @@ function firstUnpinned(items: Item[]): number {
 type DialogState =
   | { kind: 'name'; title: string; initial: string; submit: (name: string) => Promise<FolderResult> }
   | { kind: 'confirm'; message: string; confirmLabel: string; onConfirm: () => void }
+  | { kind: 'picker'; item: Item; mode: 'register' | 'move' }
+
+/** 元に戻すトースト（削除・スニペット登録で 1 枠）。新しいほうが前のものを置き換える */
+interface UndoToast { id: number; message: string; undo: () => void }
 
 function systemTheme(): 'dark' | 'light' {
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
@@ -36,7 +41,8 @@ export default function App(): React.JSX.Element {
   const [query, setQuery] = useState('')
   const [selectedIndex, setSelectedIndex] = useState(0)
   const [tick, setTick] = useState(0)
-  const [deletedId, setDeletedId] = useState<number | null>(null)
+  const [undoToast, setUndoToast] = useState<UndoToast | null>(null)
+  const undoSeq = useRef(0)
   const [previewId, setPreviewId] = useState<number | null>(null)
   // お知らせトースト。id が変わるとタイマーを引き直す
   const [notice, setNotice] = useState<{ id: number; message: string } | null>(null)
@@ -164,17 +170,16 @@ export default function App(): React.JSX.Element {
   }
   useEffect(() => setSelectedIndex((i) => Math.min(i, Math.max(items.length - 1, 0))), [items])
 
-  const expireToast = useCallback(() => setDeletedId(null), [])
+  const expireToast = useCallback(() => setUndoToast(null), [])
   const expireNotice = useCallback(() => setNotice(null), [])
-
-  const undoDelete = (): void => {
-    if (deletedId === null) return
-    const id = deletedId
-    setDeletedId(null)
-    window.clipper
-      .restoreItem(id)
-      .catch((err) => console.error('restore failed', err))
-      .finally(reload)
+  const showUndo = (message: string, undo: () => void): void => {
+    undoSeq.current += 1
+    setUndoToast({ id: undoSeq.current, message, undo })
+  }
+  const runUndo = (): void => {
+    if (undoToast === null) return
+    setUndoToast(null)
+    undoToast.undo()
   }
 
   const copyAt = (i: number): void => {
@@ -190,7 +195,14 @@ export default function App(): React.JSX.Element {
   const deleteItem = (item: Item): void => {
     window.clipper
       .deleteItem(item.id)
-      .then(() => setDeletedId(item.id))
+      .then(() =>
+        showUndo('削除しました', () => {
+          window.clipper
+            .restoreItem(item.id)
+            .catch((err) => console.error('restore failed', err))
+            .finally(reload)
+        })
+      )
       .catch((err) => console.error('delete failed', err))
       .finally(reload)
   }
@@ -232,6 +244,78 @@ export default function App(): React.JSX.Element {
         console.error('save failed', err)
         showNotice('保存できませんでした')
       })
+  }
+  // 登録画面で作った区分は、useFolders が読み直す前でもトーストの区分名に使えるよう覚えておく
+  const pickerCreated = useRef<Folder[]>([])
+  const foldersRef = useRef(folders)
+  foldersRef.current = folders
+  const folderLabel = (folderId: number | null): string => {
+    if (folderId === null) return '区分なし'
+    const known = [...foldersRef.current, ...pickerCreated.current.filter((c) => !foldersRef.current.some((f) => f.id === c.id))]
+    return folderPath(known, folderId) || '区分なし'
+  }
+  const afterOrganize = (): void => {
+    reload()
+    reloadFolders()
+  }
+  const registerSnippet = (itemId: number, folderId: number | null): void => {
+    window.clipper
+      .makeSnippet(itemId, folderId)
+      .then((u) => {
+        if (u === null) return showNotice('登録できませんでした')
+        showUndo(`スニペットに登録しました（${folderLabel(folderId)}）`, () => {
+          window.clipper
+            .undoSnippet(u)
+            .catch((err) => console.error('undo snippet failed', err))
+            .finally(afterOrganize)
+        })
+      })
+      .catch((err) => {
+        console.error('make snippet failed', err)
+        showNotice('登録できませんでした')
+      })
+      .finally(afterOrganize)
+  }
+  const moveSnippet = (itemId: number, folderId: number | null): void => {
+    window.clipper
+      .moveToFolder(itemId, folderId)
+      .then((ok) => {
+        if (!ok) showNotice('区分を変更できませんでした')
+      })
+      .catch((err) => {
+        console.error('move to folder failed', err)
+        showNotice('区分を変更できませんでした')
+      })
+      .finally(afterOrganize)
+  }
+  const unsnippet = (item: Item): void => {
+    window.clipper
+      .unsnippet(item.id)
+      .then(() => showNotice('履歴に戻しました'))
+      .catch((err) => console.error('unsnippet failed', err))
+      .finally(afterOrganize)
+  }
+  // 履歴タブ: スニペットに登録…、スニペットタブ: 区分を変更…
+  const openPicker = (item: Item): void => setDialog({ kind: 'picker', item, mode: tab === 'history' ? 'register' : 'move' })
+  const pickFolder = (item: Item, mode: 'register' | 'move', folderId: number | null): void => {
+    closeDialog()
+    if (mode === 'register') registerSnippet(item.id, folderId)
+    else moveSnippet(item.id, folderId)
+  }
+  const createFolderInPicker = async (name: string, parentId: number | null): Promise<FolderResult> => {
+    const res = await window.clipper.createFolder(name, parentId)
+    if (res.ok) {
+      pickerCreated.current.push(res.folder)
+      reloadFolders()
+    }
+    return res
+  }
+  // カードを区分へドロップ: 履歴の項目は登録、スニペットは区分の変更
+  const dropItem = (itemId: number, folderId: number | null): void => {
+    const item = items.find((i) => i.id === itemId)
+    if (!item) return
+    if (item.isSnippet) moveSnippet(item.id, folderId)
+    else registerSnippet(item.id, folderId)
   }
   // 履歴タブへ移ると区分の絞り込みは外す（区分はスニペットだけのもの）
   const switchTab = (next: Tab): void => {
@@ -336,7 +420,10 @@ export default function App(): React.JSX.Element {
       const item = items[selectedIndex]
       if (tab === 'history' && item) togglePin(item)
     },
-    snippetSelected: () => {}, // Task 7 でスニペット登録 / 区分の変更につなぐ
+    snippetSelected: () => {
+      const item = items[selectedIndex]
+      if (item) openPicker(item)
+    },
     dialogOpen: dialog !== null
   })
 
@@ -361,7 +448,7 @@ export default function App(): React.JSX.Element {
           onCreateFolder={createFolder}
           onRenameFolder={renameFolder}
           onDeleteFolder={deleteFolder}
-          onDropItem={() => {}} // Task 7 でスニペット登録 / 区分の変更につなぐ
+          onDropItem={dropItem}
         />
         {items.length === 0 ? (
           <div className="flex flex-1 items-center justify-center text-[13px] text-muted">
@@ -410,6 +497,7 @@ export default function App(): React.JSX.Element {
           onCopy={() => copyAt(items.indexOf(previewItem))}
           onPrev={() => step(-1)}
           onNext={() => step(1)}
+          folderLabel={previewItem.isSnippet ? folderLabel(previewItem.folderId) : undefined}
         />
       )}
       {menu && menuItem && (
@@ -423,6 +511,8 @@ export default function App(): React.JSX.Element {
           onCopy={() => copyAt(items.indexOf(menuItem))}
           onTogglePin={() => togglePin(menuItem)}
           onConvert={(to) => convertItem(menuItem, to)}
+          onSnippet={() => openPicker(menuItem)}
+          onUnsnippet={() => unsnippet(menuItem)}
           onDelete={() => deleteItem(menuItem)}
           onClose={closeMenu}
         />
@@ -433,8 +523,18 @@ export default function App(): React.JSX.Element {
       {dialog?.kind === 'confirm' && (
         <ConfirmDialog message={dialog.message} confirmLabel={dialog.confirmLabel} onConfirm={dialog.onConfirm} onClose={closeDialog} />
       )}
+      {dialog?.kind === 'picker' && (
+        <FolderPicker
+          title={dialog.mode === 'register' ? 'スニペットに登録' : '区分を変更'}
+          folders={folders}
+          initial={dialog.item.folderId}
+          onPick={(folderId) => pickFolder(dialog.item, dialog.mode, folderId)}
+          onCreate={createFolderInPicker}
+          onClose={closeDialog}
+        />
+      )}
       {notice !== null && <Toast id={notice.id} message={notice.message} stacked onExpire={expireNotice} />}
-      {deletedId !== null && <Toast id={deletedId} onUndo={undoDelete} onExpire={expireToast} />}
+      {undoToast !== null && <Toast id={undoToast.id} message={undoToast.message} onUndo={runUndo} onExpire={expireToast} />}
       <ResizeGrip />
     </div>
   )
