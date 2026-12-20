@@ -71,6 +71,16 @@ export interface ClipperApi {
   resizeBy(dx: number, dy: number): Promise<void> // サイズ変更グリップ。最小サイズで止まる
   getSettings(): Promise<Settings>
   saveImage(id: number): Promise<{ ok: boolean; canceled?: boolean }> // 画像を名前を付けて保存。ウィンドウは閉じない
+  setItemPinned(id: number, on: boolean): Promise<void>                       // 項目の ★（ウィンドウの固定表示 setPinned とは別）
+  makeSnippet(id: number, folderId: number | null): Promise<SnippetUndo | null> // スニペットに登録（ピンは外れる）。失敗は null
+  undoSnippet(u: SnippetUndo): Promise<void>                                  // 登録の取り消し
+  unsnippet(id: number): Promise<void>                                        // スニペットから外す
+  moveToFolder(id: number, folderId: number | null): Promise<boolean>         // スニペットの区分を変える
+  listFolders(): Promise<Folder[]>
+  folderCounts(): Promise<FolderCounts>
+  createFolder(name: string, parentId: number | null): Promise<FolderResult>
+  renameFolder(id: number, name: string): Promise<FolderResult>
+  deleteFolder(id: number): Promise<number>                                   // 区分なしへ移ったスニペット数
   fileUrl(path: string): string                // 画像表示用 'clip-file://' URL
   onItemsChanged(cb: () => void): () => void   // 解除関数を返す
   onShown(cb: () => void): () => void          // ウィンドウ表示のたび（検索欄リセット用）

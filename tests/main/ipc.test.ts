@@ -1,5 +1,5 @@
 import { describe, test, expect, vi } from 'vitest'
-import type { Item } from '../../src/shared/types'
+import type { Item, SnippetUndo } from '../../src/shared/types'
 
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn() } }))
 const { createHandlers } = await import('../../src/main/ipc')
@@ -20,7 +20,19 @@ function setup(found: Item | null = item) {
     markUsed: vi.fn((id: number) => void calls.push(`markUsed:${id}`)),
     countByCategory: vi.fn(() => fakeCounts),
     softDelete: vi.fn(),
-    restore: vi.fn()
+    restore: vi.fn(),
+    setPinned: vi.fn(),
+    makeSnippet: vi.fn((): SnippetUndo | null => ({ id: 7, wasPinned: true, lastUsedAt: 1 })),
+    undoSnippet: vi.fn(),
+    unsnippet: vi.fn(),
+    moveToFolder: vi.fn(() => true)
+  }
+  const folders = {
+    list: vi.fn(() => []),
+    create: vi.fn(() => ({ ok: true as const, folder: { id: 1, parentId: null, name: 'a' } })),
+    rename: vi.fn(() => ({ ok: true as const, folder: { id: 1, parentId: null, name: 'b' } })),
+    remove: vi.fn(() => 2),
+    counts: vi.fn(() => ({ byFolder: {}, none: 0 }))
   }
   const watcher = { expectSelfWrite: vi.fn((h?: string) => void calls.push(`expect:${h}`)) }
   const writeItem = vi.fn(async (i: Item) => {
@@ -38,8 +50,8 @@ function setup(found: Item | null = item) {
   const isPinned = vi.fn(() => pinned)
   const resizeBy = vi.fn()
   const saveImageAs = vi.fn(async (_src: string, _name: string): Promise<'saved' | 'canceled' | 'failed'> => 'saved')
-  const h = createHandlers({ repo, watcher, writeItem, hideWindow, notifyChanged, getSettings, updateSettings, setPinned, isPinned, resizeBy, saveImageAs })
-  return { h, calls, repo, writeItem, updateSettings, setPinned, resizeBy, saveImageAs, hideWindow }
+  const h = createHandlers({ repo, folders, watcher, writeItem, hideWindow, notifyChanged, getSettings, updateSettings, setPinned, isPinned, resizeBy, saveImageAs })
+  return { h, calls, repo, folders, notifyChanged, writeItem, updateSettings, setPinned, resizeBy, saveImageAs, hideWindow }
 }
 
 describe('ipc handlers', () => {
@@ -160,5 +172,70 @@ describe('ipc handlers', () => {
     await expect(h.saveImage(7)).resolves.toEqual({ ok: false, canceled: true })
     saveImageAs.mockResolvedValueOnce('failed')
     await expect(h.saveImage(7)).resolves.toEqual({ ok: false })
+  })
+
+  test('organize handlers call the repositories and notify', async () => {
+    const s = setup()
+    s.h.setItemPinned(7, true)
+    expect(s.repo.setPinned).toHaveBeenCalledWith(7, true)
+    expect(s.h.makeSnippet(7, 3)).toEqual({ id: 7, wasPinned: true, lastUsedAt: 1 })
+    expect(s.repo.makeSnippet).toHaveBeenCalledWith(7, 3)
+    s.h.undoSnippet({ id: 7, wasPinned: true, lastUsedAt: 1 })
+    expect(s.repo.undoSnippet).toHaveBeenCalledWith({ id: 7, wasPinned: true, lastUsedAt: 1 })
+    s.h.unsnippet(7)
+    expect(s.repo.unsnippet).toHaveBeenCalledWith(7)
+    expect(s.h.moveToFolder(7, null)).toBe(true)
+    expect(s.repo.moveToFolder).toHaveBeenCalledWith(7, null)
+    expect(s.h.createFolder('a', null).ok).toBe(true)
+    expect(s.folders.create).toHaveBeenCalledWith('a', null)
+    expect(s.h.renameFolder(1, 'b').ok).toBe(true)
+    expect(s.h.deleteFolder(1)).toBe(2)
+    expect(s.h.listFolders()).toEqual([])
+    expect(s.h.folderCounts()).toEqual({ byFolder: {}, none: 0 })
+    expect(s.notifyChanged).toHaveBeenCalledTimes(8)
+  })
+  test('failed changes do not notify', () => {
+    const s = setup()
+    s.repo.makeSnippet.mockReturnValueOnce(null)
+    s.repo.moveToFolder.mockReturnValueOnce(false)
+    s.folders.create.mockReturnValueOnce({ ok: false, reason: 'duplicate' } as never)
+    expect(s.h.makeSnippet(7, null)).toBeNull()
+    expect(s.h.moveToFolder(7, null)).toBe(false)
+    expect(s.h.createFolder('a', null)).toEqual({ ok: false, reason: 'duplicate' })
+    expect(s.notifyChanged).not.toHaveBeenCalled()
+  })
+  test('bad ids from the renderer are ignored', () => {
+    const s = setup()
+    expect(s.h.makeSnippet(-1, null)).toBeNull()
+    expect(s.h.makeSnippet(1.5, null)).toBeNull()
+    expect(s.h.makeSnippet(7, 0)).toBeNull()
+    expect(s.h.moveToFolder(0, null)).toBe(false)
+    expect(s.h.moveToFolder(7, 'x' as unknown as number)).toBe(false)
+    expect(s.h.createFolder(123 as unknown as string, null)).toEqual({ ok: false, reason: 'invalid' })
+    expect(s.h.createFolder('a', -2)).toEqual({ ok: false, reason: 'invalid' })
+    expect(s.h.renameFolder(1.5, 'a')).toEqual({ ok: false, reason: 'invalid' })
+    expect(s.h.renameFolder(1, 5 as unknown as string)).toEqual({ ok: false, reason: 'invalid' })
+    expect(s.h.deleteFolder(-1)).toBe(0)
+    s.h.setItemPinned(-1, true)
+    s.h.setItemPinned(7, 'y' as unknown as boolean)
+    s.h.unsnippet(0)
+    s.h.undoSnippet({ id: 7, wasPinned: 'yes' } as unknown as SnippetUndo)
+    s.h.undoSnippet({ id: 7, wasPinned: true, lastUsedAt: NaN })
+    s.h.undoSnippet(null as unknown as SnippetUndo)
+    for (const fn of [s.repo.setPinned, s.repo.makeSnippet, s.repo.moveToFolder, s.repo.undoSnippet, s.repo.unsnippet, s.folders.create, s.folders.rename, s.folders.remove])
+      expect(fn).not.toHaveBeenCalled()
+    expect(s.notifyChanged).not.toHaveBeenCalled()
+  })
+  test('search drops an invalid folder filter', () => {
+    const s = setup()
+    const q = { text: '', tab: 'snippets' as const, limit: 10 }
+    s.h.search({ ...q, folder: 'x' as never })
+    expect(s.repo.search).toHaveBeenLastCalledWith(q)
+    s.h.search({ ...q, folder: 1.5 as never })
+    expect(s.repo.search).toHaveBeenLastCalledWith(q)
+    s.h.search({ ...q, folder: 4 })
+    expect(s.repo.search).toHaveBeenLastCalledWith({ ...q, folder: 4 })
+    s.h.search({ ...q, folder: 'none' })
+    expect(s.repo.search).toHaveBeenLastCalledWith({ ...q, folder: 'none' })
   })
 })

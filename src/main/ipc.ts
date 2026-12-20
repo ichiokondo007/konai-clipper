@@ -1,14 +1,16 @@
 import { ipcMain } from 'electron'
-import type { CategoryCounts, CopyResult, Item, SearchQuery, Settings, UiPatch } from '@shared/types'
+import type { CategoryCounts, CopyResult, Folder, FolderCounts, FolderResult, Item, SearchQuery, Settings, SnippetUndo, UiPatch } from '@shared/types'
 import type { ClipboardWatcher } from './clipboard/watcher'
 import { textItem } from './clipboard/snapshot'
+import type { FolderRepository } from './items/folders'
 import type { ItemRepository } from './items/repository'
 
 /** Upper bound for text pushed from the renderer (characters). */
 export const MAX_COPY_TEXT = 5_000_000
 
 export interface IpcDeps {
-  repo: Pick<ItemRepository, 'search' | 'countByCategory' | 'upsert' | 'get' | 'markUsed' | 'softDelete' | 'restore'>
+  repo: Pick<ItemRepository, 'search' | 'countByCategory' | 'upsert' | 'get' | 'markUsed' | 'softDelete' | 'restore' | 'setPinned' | 'makeSnippet' | 'undoSnippet' | 'unsnippet' | 'moveToFolder'>
+  folders: Pick<FolderRepository, 'list' | 'create' | 'rename' | 'remove' | 'counts'>
   watcher: Pick<ClipboardWatcher, 'expectSelfWrite'>
   /** true if something was written to the clipboard */
   writeItem: (item: Item) => Promise<boolean>
@@ -31,10 +33,16 @@ function imageFileName(createdAt: number): string {
   return `konai-clipper-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.png`
 }
 
+const isId = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0
+const isIdOrNull = (v: unknown): v is number | null => v === null || isId(v)
+
 export function createHandlers(deps: IpcDeps) {
-  const { repo, watcher } = deps
+  const { repo, folders, watcher } = deps
   return {
-    search: (q: SearchQuery): Item[] => repo.search(q),
+    search(q: SearchQuery): Item[] {
+      const { folder, ...rest } = q
+      return repo.search(isId(folder) || folder === 'none' ? { ...rest, folder } : rest)
+    },
     async copy(id: number): Promise<CopyResult> {
       const item = repo.get(id)
       if (!item) return { ok: false }
@@ -81,6 +89,54 @@ export function createHandlers(deps: IpcDeps) {
       deps.resizeBy(dx, dy)
     },
     getSettings: (): Settings => deps.getSettings(),
+    setItemPinned(id: unknown, on: unknown): void {
+      if (!isId(id) || typeof on !== 'boolean') return
+      repo.setPinned(id, on)
+      deps.notifyChanged()
+    },
+    makeSnippet(id: unknown, folderId: unknown): SnippetUndo | null {
+      if (!isId(id) || !isIdOrNull(folderId)) return null
+      const undo = repo.makeSnippet(id, folderId)
+      if (undo) deps.notifyChanged()
+      return undo
+    },
+    undoSnippet(u: unknown): void {
+      const v = (u ?? {}) as Record<string, unknown>
+      if (!isId(v.id) || typeof v.wasPinned !== 'boolean' || typeof v.lastUsedAt !== 'number' || !Number.isFinite(v.lastUsedAt)) return
+      repo.undoSnippet({ id: v.id, wasPinned: v.wasPinned, lastUsedAt: v.lastUsedAt })
+      deps.notifyChanged()
+    },
+    unsnippet(id: unknown): void {
+      if (!isId(id)) return
+      repo.unsnippet(id)
+      deps.notifyChanged()
+    },
+    moveToFolder(id: unknown, folderId: unknown): boolean {
+      if (!isId(id) || !isIdOrNull(folderId)) return false
+      const moved = repo.moveToFolder(id, folderId)
+      if (moved) deps.notifyChanged()
+      return moved
+    },
+    listFolders: (): Folder[] => folders.list(),
+    folderCounts: (): FolderCounts => folders.counts(),
+    createFolder(name: unknown, parentId: unknown): FolderResult {
+      if (typeof name !== 'string' || !isIdOrNull(parentId)) return { ok: false, reason: 'invalid' }
+      const r = folders.create(name, parentId)
+      if (r.ok) deps.notifyChanged()
+      return r
+    },
+    renameFolder(id: unknown, name: unknown): FolderResult {
+      if (!isId(id) || typeof name !== 'string') return { ok: false, reason: 'invalid' }
+      const r = folders.rename(id, name)
+      if (r.ok) deps.notifyChanged()
+      return r
+    },
+    deleteFolder(id: unknown): number {
+      if (!isId(id)) return 0
+      const n = folders.remove(id)
+      deps.notifyChanged()
+      return n
+    },
     async saveImage(id: number): Promise<{ ok: boolean; canceled?: boolean }> {
       const item = repo.get(id)
       if (!item || item.kind !== 'image' || !item.imagePath) return { ok: false }
@@ -106,4 +162,14 @@ export function registerIpc(deps: IpcDeps): void {
   ipcMain.handle('window:resizeBy', (_e, dx: unknown, dy: unknown) => h.resizeBy(dx, dy))
   ipcMain.handle('settings:get', () => h.getSettings())
   ipcMain.handle('items:saveImage', (_e, id: number) => h.saveImage(id))
+  ipcMain.handle('items:setPinned', (_e, id: unknown, on: unknown) => h.setItemPinned(id, on))
+  ipcMain.handle('items:makeSnippet', (_e, id: unknown, folderId: unknown) => h.makeSnippet(id, folderId))
+  ipcMain.handle('items:undoSnippet', (_e, u: unknown) => h.undoSnippet(u))
+  ipcMain.handle('items:unsnippet', (_e, id: unknown) => h.unsnippet(id))
+  ipcMain.handle('items:moveToFolder', (_e, id: unknown, folderId: unknown) => h.moveToFolder(id, folderId))
+  ipcMain.handle('folders:list', () => h.listFolders())
+  ipcMain.handle('folders:counts', () => h.folderCounts())
+  ipcMain.handle('folders:create', (_e, name: unknown, parentId: unknown) => h.createFolder(name, parentId))
+  ipcMain.handle('folders:rename', (_e, id: unknown, name: unknown) => h.renameFolder(id, name))
+  ipcMain.handle('folders:delete', (_e, id: unknown) => h.deleteFolder(id))
 }

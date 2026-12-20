@@ -17,6 +17,7 @@ import { nativeImageOps } from './images/native-ops'
 import { imageSignature } from './images/signature'
 import { ImageStore } from './images/store'
 import { registerIpc } from './ipc'
+import { FolderRepository } from './items/folders'
 import { ItemRepository } from './items/repository'
 import { prune } from './items/retention'
 import { dataPaths } from './paths'
@@ -62,6 +63,7 @@ function start(): void {
 
   const db = openDb(paths.db)
   const repo = new ItemRepository(db)
+  const folders = new FolderRepository(db)
   const images = new ImageStore({ images: paths.images, thumbs: paths.thumbs }, nativeImageOps)
   registerClipProtocol({ imagesDir: paths.images, thumbsDir: paths.thumbs })
 
@@ -149,6 +151,7 @@ function start(): void {
   }
   registerIpc({
     repo,
+    folders,
     watcher,
     writeItem: (item) => writeItem(item, { port, platform: process.platform }),
     hideWindow,
