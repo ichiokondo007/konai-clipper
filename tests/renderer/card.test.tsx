@@ -9,7 +9,7 @@ function item(over: Partial<Item>): Item {
     id: 1, kind: 'text', category: 'text', title: 'こんにちは', text: 'こんにちは', html: null, rtf: null, lang: null,
     imagePath: null, thumbPath: null, width: null, height: null, filePaths: null, filesMissing: false,
     contentHash: 'h', createdAt: Date.now() - 5 * 60_000, lastUsedAt: Date.now() - 5 * 60_000,
-    isSnippet: false, isPinned: false, ...over
+    isSnippet: false, isPinned: false, folderId: null, ...over
   }
 }
 
@@ -24,10 +24,18 @@ afterEach(() => {
 const noop = (): void => {}
 const renderCard = (
   over: Partial<Item>,
-  extra: { onClick?: () => void; onDelete?: () => void; onCopy?: () => void } = {}
+  extra: { onClick?: () => void; onDelete?: () => void; onCopy?: () => void; onTogglePin?: () => void; showPin?: boolean } = {}
 ): ReturnType<typeof render> =>
   render(
-    <Card item={item(over)} selected={false} onClick={extra.onClick ?? noop} onDelete={extra.onDelete ?? noop} onCopy={extra.onCopy ?? noop} />
+    <Card
+      item={item(over)}
+      selected={false}
+      onClick={extra.onClick ?? noop}
+      onDelete={extra.onDelete ?? noop}
+      onCopy={extra.onCopy ?? noop}
+      showPin={extra.showPin ?? false}
+      onTogglePin={extra.onTogglePin ?? noop}
+    />
   )
 
 test('card shows title and time, without tags or emoji', () => {
@@ -97,7 +105,7 @@ test('missing file header says 見つかりません and the card is dimmed', ()
 })
 
 test('color card renders swatch with the color', () => {
-  render(<Card item={item({ kind: 'color', text: '#BD93F9', title: '#BD93F9' })} selected={false} onClick={() => {}} onDelete={() => {}} onCopy={() => {}} />)
+  render(<Card item={item({ kind: 'color', text: '#BD93F9', title: '#BD93F9' })} selected={false} onClick={() => {}} onDelete={() => {}} onCopy={() => {}} showPin={false} onTogglePin={() => {}} />)
   expect(screen.getByTestId('swatch').style.backgroundColor).toBe('rgb(189, 147, 249)')
 })
 
@@ -107,4 +115,28 @@ test('table card still shows the 表 mark in the header; plain text card does no
   unmount()
   renderCard({})
   expect(screen.queryByText('表')).toBeNull()
+})
+
+test('star toggles pin without selecting; hidden when showPin is false', () => {
+  const onClick = vi.fn()
+  const onTogglePin = vi.fn()
+  const { unmount } = renderCard({ isPinned: true }, { onClick, onTogglePin, showPin: true })
+  const star = screen.getByRole('button', { name: 'ピンを外す' })
+  expect(star.getAttribute('aria-pressed')).toBe('true')
+  expect(star.tabIndex).toBe(-1)
+  fireEvent.click(star)
+  fireEvent.doubleClick(star)
+  fireEvent.contextMenu(star)
+  expect(onTogglePin).toHaveBeenCalledTimes(1)
+  expect(onClick).not.toHaveBeenCalled()
+  unmount()
+  const b = renderCard({}, { showPin: true })
+  const off = screen.getByRole('button', { name: 'ピン止め' })
+  expect(off.getAttribute('aria-pressed')).toBe('false')
+  // ★ は「コピー」の右
+  const names = screen.getAllByRole('button').map((x) => x.getAttribute('aria-label'))
+  expect(names.indexOf('ピン止め')).toBe(names.indexOf('コピー') + 1)
+  b.unmount()
+  renderCard({ isPinned: true }, { showPin: false })
+  expect(screen.queryByRole('button', { name: /ピン/ })).toBeNull()
 })

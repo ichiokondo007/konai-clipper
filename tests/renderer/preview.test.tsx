@@ -7,7 +7,7 @@ function item(id: number, over: Partial<Item> = {}): Item {
   return {
     id, kind: 'text', category: 'text', title: `item-${id}`, text: `item-${id}`, html: null, rtf: null, lang: null,
     imagePath: null, thumbPath: null, width: null, height: null, filePaths: null, filesMissing: false,
-    contentHash: `h${id}`, createdAt: Date.now(), lastUsedAt: Date.now(), isSnippet: false, isPinned: false,
+    contentHash: `h${id}`, createdAt: Date.now(), lastUsedAt: Date.now(), isSnippet: false, isPinned: false, folderId: null,
     ...over
   }
 }
@@ -32,6 +32,8 @@ beforeEach(() => {
     resizeBy: vi.fn(async () => {}),
     countByCategory: vi.fn(async () => ({ all: 0, text: 0, cli: 0, url: 0, notion: 0, file: 0, folder: 0, image: 0, other: 0 })),
     updateUi: vi.fn(async () => {}),
+    listFolders: vi.fn(async () => []),
+    folderCounts: vi.fn(async () => ({ byFolder: {}, none: 0 })),
     getSettings: vi.fn(async () => ({ sidebarOpen: true, infoOpen: true })),
     saveImage: vi.fn(async () => ({ ok: true }))
   }
@@ -190,8 +192,9 @@ test('arrows clamp at the first and last item', async () => {
 })
 
 test('an items reload does not swap the previewed item; if it vanishes the preview closes', async () => {
-  let notify: () => void = () => {}
-  api.onItemsChanged = vi.fn((cb: () => void) => { notify = cb; return () => {} })
+  const listeners = new Set<() => void>() // useItems と useFolders の両方が購読する
+  const notify = (): void => listeners.forEach((cb) => cb())
+  api.onItemsChanged = vi.fn((cb: () => void) => { listeners.add(cb); return () => listeners.delete(cb) })
   const grid = await toGrid(await setup())
   fireEvent.keyDown(grid, { key: 'ArrowRight' })
   fireEvent.keyDown(grid, { key: ' ' })
@@ -357,4 +360,19 @@ test('image file preview shows the thumbnail with zoom tools but no save button'
   expect(screen.getByTestId('preview-info').textContent).toContain('/p/pic.jpg')
   fireEvent.keyDown(grid, { key: '+' })
   expect(img().style.transform).toContain('scale(1.5)')
+})
+
+test('INFO shows the folder path for snippets', async () => {
+  api.listFolders = vi.fn(async () => [{ id: 1, parentId: null, name: 'Dev' }, { id: 2, parentId: 1, name: 'SQL' }])
+  items = [item(1, { isSnippet: true, folderId: 2 }), item(2, { isSnippet: true }), item(3)]
+  const grid = await toGrid(await setup())
+  await screen.findByRole('button', { name: /^SQL/ })
+  fireEvent.keyDown(grid, { key: ' ' })
+  const rows = (): Record<string, string> =>
+    Object.fromEntries(within(screen.getByTestId('preview-info')).getAllByRole('term').map((dt) => [dt.textContent, dt.nextElementSibling?.textContent ?? '']))
+  expect(rows()['区分']).toBe('Dev/SQL')
+  fireEvent.keyDown(grid, { key: 'ArrowRight' })
+  expect(rows()['区分']).toBe('区分なし')
+  fireEvent.keyDown(grid, { key: 'ArrowRight' })
+  expect(rows()).not.toHaveProperty('区分')
 })

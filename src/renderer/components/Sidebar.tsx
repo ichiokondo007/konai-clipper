@@ -1,5 +1,6 @@
-import { CATEGORIES, type Category, type CategoryCounts } from '@shared/types'
+import { CATEGORIES, type Category, type CategoryCounts, type Folder, type FolderCounts, type FolderFilter } from '@shared/types'
 import { CATEGORY_LABELS } from '@shared/category'
+import { FolderSection } from './FolderSection'
 
 interface Props {
   open: boolean
@@ -7,6 +8,14 @@ interface Props {
   selected: Category | null // null = すべて
   onSelect: (category: Category | null) => void
   onToggle: () => void
+  folders: Folder[]
+  folderCounts: FolderCounts | null
+  folder: FolderFilter | null
+  onSelectFolder: (folder: FolderFilter) => void
+  onCreateFolder: (parentId: number | null) => void
+  onRenameFolder: (folder: Folder) => void
+  onDeleteFolder: (folder: Folder) => void
+  onDropItem: (itemId: number, folderId: number | null) => void
 }
 
 const SVG = { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' } as const
@@ -43,13 +52,13 @@ function Icon({ name }: { name: Category | 'all' }): React.JSX.Element {
   )
 }
 
-export function Sidebar({ open, counts, selected, onSelect, onToggle }: Props): React.JSX.Element {
+export function Sidebar({ open, counts, selected, onSelect, onToggle, ...folderProps }: Props): React.JSX.Element {
   const rows: { key: Category | 'all'; label: string; value: Category | null }[] = [
     { key: 'all', label: 'すべて', value: null },
     ...CATEGORIES.map((c) => ({ key: c, label: CATEGORY_LABELS[c], value: c }))
   ]
   return (
-    <nav className={`flex shrink-0 flex-col border-r border-border py-2 ${open ? 'w-[150px] px-2' : 'w-10 items-center px-1'}`}>
+    <nav className={`flex shrink-0 flex-col overflow-y-auto border-r border-border py-2 ${open ? 'w-[150px] px-2' : 'w-10 items-center px-1'}`}>
       <div className={`mb-1 flex items-center ${open ? 'justify-between px-1' : 'justify-center'}`}>
         {open && <span className="text-[11px] text-muted">種別</span>}
         <button
@@ -91,6 +100,18 @@ export function Sidebar({ open, counts, selected, onSelect, onToggle }: Props): 
           </button>
         )
       })}
+      {open && (
+        <FolderSection
+          folders={folderProps.folders}
+          counts={folderProps.folderCounts}
+          selected={folderProps.folder}
+          onSelect={folderProps.onSelectFolder}
+          onCreate={folderProps.onCreateFolder}
+          onRename={folderProps.onRenameFolder}
+          onDelete={folderProps.onDeleteFolder}
+          onDropItem={folderProps.onDropItem}
+        />
+      )}
     </nav>
   )
 }

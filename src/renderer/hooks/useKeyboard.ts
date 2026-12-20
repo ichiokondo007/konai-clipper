@@ -23,6 +23,12 @@ export interface KeyboardActions {
   stepPreview: (delta: -1 | 1) => void
   menuOpen: boolean
   openMenuAtSelection: () => void
+  /** Ctrl+P: 選択中の項目のピンを切り替える（履歴タブ以外では何もしない） */
+  togglePinSelected: () => void
+  /** Ctrl+S: 履歴タブはスニペットに登録…、スニペットタブは区分を変更… */
+  snippetSelected: () => void
+  /** アプリ内ダイアログの表示中は Ctrl+B 以外のキーをグリッドへ渡さない */
+  dialogOpen: boolean
 }
 
 const NAV: Record<string, NavKey> = {
@@ -45,6 +51,9 @@ export function useKeyboard(actions: KeyboardActions): void {
       // サイドバーの開閉は、検索欄・メニュー・プレビューのどこにフォーカスがあっても効く
       if (e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'b') return stop(), e.repeat ? undefined : a.toggleSidebar()
 
+      // ダイアログ表示中のキーはダイアログ自身が扱う
+      if (a.dialogOpen) return
+
       // 右クリックメニュー表示中は、キーをメニュー（ContextMenu）が受け取る。グリッドへは渡さない
       if (a.menuOpen) return
 
@@ -58,6 +67,13 @@ export function useKeyboard(actions: KeyboardActions): void {
         if (e.key === 'ArrowLeft' || e.key === 'h') return stop(), a.stepPreview(-1)
         if (e.key === 'ArrowRight' || e.key === 'l') return stop(), a.stepPreview(1)
         return
+      }
+
+      // Ctrl+P / Ctrl+S は検索欄でもグリッドでも効く
+      if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+        const k = e.key.toLowerCase()
+        if (k === 'p') return stop(), e.repeat ? undefined : a.togglePinSelected()
+        if (k === 's') return stop(), e.repeat ? undefined : a.snippetSelected()
       }
 
       if (e.key === 'Tab') return stop(), a.nextTab()
