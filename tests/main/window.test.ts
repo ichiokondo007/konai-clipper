@@ -1,7 +1,7 @@
 import { describe, test, expect, vi } from 'vitest'
 
 vi.mock('electron', () => ({ app: {}, BrowserWindow: class {}, nativeTheme: {}, screen: {} }))
-const { resolveTheme, isAllowedNavigation, chooseBounds, toggleAction } = await import('../../src/main/window')
+const { resolveTheme, isAllowedNavigation, chooseBounds, toggleAction, trayToggleAction } = await import('../../src/main/window')
 
 describe('resolveTheme', () => {
   test('system follows the OS', () => {
@@ -62,5 +62,18 @@ describe('toggleAction', () => {
     expect(toggleAction({ visible: true, focused: false, pinned: false })).toBe('hide')
     expect(toggleAction({ visible: true, focused: false, pinned: true })).toBe('focus')
     expect(toggleAction({ visible: true, focused: true, pinned: true })).toBe('hide')
+  })
+})
+
+describe('trayToggleAction', () => {
+  test('pinned and blurred just now (by the tray click itself) -> hide', () => {
+    expect(trayToggleAction({ visible: true, focused: false, pinned: true, blurredJustNow: true })).toBe('hide')
+  })
+  test('pinned and blurred long ago (user was in another app) -> focus', () => {
+    expect(trayToggleAction({ visible: true, focused: false, pinned: true, blurredJustNow: false })).toBe('focus')
+  })
+  test('otherwise same as toggleAction', () => {
+    expect(trayToggleAction({ visible: false, focused: false, pinned: true, blurredJustNow: true })).toBe('show')
+    expect(trayToggleAction({ visible: true, focused: true, pinned: false, blurredJustNow: false })).toBe('hide')
   })
 })

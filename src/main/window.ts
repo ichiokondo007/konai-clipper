@@ -68,6 +68,14 @@ export function toggleAction(s: { visible: boolean; focused: boolean; pinned: bo
   return 'hide'
 }
 
+/**
+ * トレイのクリック。トレイを押すと先にウィンドウがフォーカスを失うので、固定表示中でも
+ * 「たった今フォーカスを失った」ならフォーカスがあったものとして扱い、今まで通り閉じる。
+ */
+export function trayToggleAction(s: { visible: boolean; focused: boolean; pinned: boolean; blurredJustNow: boolean }): 'show' | 'hide' | 'focus' {
+  return toggleAction({ visible: s.visible, focused: s.focused || s.blurredJustNow, pinned: s.pinned })
+}
+
 let win: BrowserWindow | null = null
 let getTheme: () => ResolvedTheme = () => 'dark'
 let quitting = false
@@ -77,7 +85,9 @@ let blurHideSuppressed = 0 // counter so nested/concurrent suppressBlurHide call
 let getSavedBounds: () => WindowBounds | null = () => null
 let saveBounds: (b: WindowBounds) => void = () => {}
 let saveTimer: ReturnType<typeof setTimeout> | null = null
+let placedBounds: WindowBounds | null = null // where showWindow put the window; not a user choice, so not saved
 const guard = new ToggleGuard()
+const pinnedBlur = new ToggleGuard() // a blur while pinned (the window stays open)
 
 const alive = (): BrowserWindow | null => (win && !win.isDestroyed() ? win : null)
 
@@ -120,7 +130,11 @@ function flushBounds(): void {
   const w = alive()
   if (!w?.isVisible()) return
   const { x, y, width, height } = w.getBounds() // key order matters: updateSettings compares JSON
-  saveBounds({ x, y, width, height })
+  const b = { x, y, width, height }
+  // unmoved since showWindow placed it (e.g. centred because the saved monitor is gone): keep the saved position
+  if (placedBounds && JSON.stringify(placedBounds) === JSON.stringify(b)) return
+  placedBounds = null
+  saveBounds(b)
 }
 
 function scheduleSaveBounds(): void {
@@ -179,7 +193,11 @@ export function createMainWindow(opts: {
     }
   })
   win.on('blur', () => {
-    if (pinned || blurHideSuppressed > 0) return
+    if (pinned) {
+      pinnedBlur.markBlurHide()
+      return
+    }
+    if (blurHideSuppressed > 0) return
     if (alive()?.isVisible()) guard.markBlurHide()
     hideWindow()
   })
@@ -210,6 +228,8 @@ function placeWindow(w: BrowserWindow): void {
   const cursorArea = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
   const workAreas = screen.getAllDisplays().map((d) => d.workArea)
   w.setBounds(chooseBounds(getSavedBounds(), workAreas, cursorArea))
+  const { x, y, width, height } = w.getBounds() // what the window really got (the WM may adjust it)
+  placedBounds = { x, y, width, height }
 }
 
 export function showWindow(): void {
@@ -229,10 +249,7 @@ export function hideWindow(): void {
   w.hide()
 }
 
-export function toggleWindow(): void {
-  const w = alive()
-  if (!w) return
-  const action = toggleAction({ visible: w.isVisible(), focused: w.isFocused(), pinned })
+function runToggle(w: BrowserWindow, action: 'show' | 'hide' | 'focus'): void {
   if (action === 'show') showWindow()
   else if (action === 'hide') hideWindow()
   else {
@@ -241,8 +258,16 @@ export function toggleWindow(): void {
   }
 }
 
+export function toggleWindow(): void {
+  const w = alive()
+  if (!w) return
+  runToggle(w, toggleAction({ visible: w.isVisible(), focused: w.isFocused(), pinned }))
+}
+
 /** Tray click: toggles, except right after the window hid itself on blur (that blur was caused by this click). */
 export function toggleWindowFromTray(): void {
-  if (!alive()?.isVisible() && guard.shouldIgnore()) return
-  toggleWindow()
+  const w = alive()
+  if (!w) return
+  if (!w.isVisible() && guard.shouldIgnore()) return
+  runToggle(w, trayToggleAction({ visible: w.isVisible(), focused: w.isFocused(), pinned, blurredJustNow: pinnedBlur.shouldIgnore() }))
 }
