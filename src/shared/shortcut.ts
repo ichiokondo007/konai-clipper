@@ -134,3 +134,36 @@ export function displayAccelerator(accel: string, platform: string): string {
     })
     .join(' + ')
 }
+
+/** GNOME で呼び出しキーと重なった相手。gnome: GNOME 本体のキー（スキーマのキー名）/ custom: 利用者のカスタムショートカット（付けた名前） */
+export interface GnomeConflict {
+  kind: 'gnome' | 'custom'
+  name: string
+}
+
+/** GNOME 本体のよく重なるキーの、GNOME の設定アプリでの呼び名に近い日本語名 */
+const GNOME_KEY_LABELS: Record<string, string> = {
+  'toggle-message-tray': '通知一覧を開く',
+  'toggle-overview': 'アクティビティ',
+  'switch-input-source': '入力ソースの切り替え',
+  'switch-input-source-backward': '入力ソースの切り替え',
+  screenshot: 'スクリーンショット',
+  'show-screenshot-ui': 'スクリーンショット',
+  'screenshot-window': 'スクリーンショット',
+  'show-screen-recording-ui': '画面の録画',
+  'toggle-application-view': 'アプリ一覧',
+  'panel-run-dialog': 'コマンド実行',
+  close: 'ウィンドウを閉じる',
+  minimize: 'ウィンドウを最小化',
+  'show-desktop': 'デスクトップを表示',
+  'switch-applications': 'ウィンドウの切り替え',
+  'switch-applications-backward': 'ウィンドウの切り替え',
+  'switch-windows': 'ウィンドウの切り替え',
+  'switch-windows-backward': 'ウィンドウの切り替え'
+}
+
+/** 画面に出す重なりの相手の名前。カスタムは付けた名前、GNOME 本体は対応表の名前。名前が無い・知らないキーは null（内部名は出さない） */
+export function gnomeConflictLabel(c: GnomeConflict): string | null {
+  if (c.kind === 'custom') return c.name.trim() || null
+  return GNOME_KEY_LABELS[c.name] ?? null
+}

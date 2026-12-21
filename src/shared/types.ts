@@ -67,6 +67,7 @@ export interface HotkeyStatus {
 
 export type HotkeySetResult =
   | { ok: true; status: HotkeyStatus }
+  // with: 重なった相手の画面に出す名前（日本語名かカスタムの名前）。出せる名前が無いときは無い
   | { ok: false; reason: 'invalid' | 'conflict' | 'taken' | 'unavailable'; with?: string }
 
 export interface ClearPreview { count: number; samples: string[] }

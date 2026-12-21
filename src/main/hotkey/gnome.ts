@@ -1,6 +1,6 @@
 /** GNOME のカスタムショートカットを gsettings で登録・確認する。gsettings が使えない環境では何もしない。 */
 import { execFile } from 'node:child_process'
-import { DEFAULT_ACCELERATORS, fromGnome, sameGnomeBinding, toGnome } from '../../shared/shortcut'
+import { DEFAULT_ACCELERATORS, fromGnome, sameGnomeBinding, toGnome, type GnomeConflict } from '../../shared/shortcut'
 
 /** gsettings を呼ぶ関数。stdout を返し、失敗は reject する（テストでは差し替える） */
 export type GsettingsRun = (args: string[]) => Promise<string>
@@ -75,7 +75,8 @@ export class GnomeShortcuts {
       for (const path of paths) {
         const command = await this.getStr(path, 'command')
         const isOwn = path === OWN_PATH
-        const looksOwn = /--toggle/.test(command) && /konai/i.test(command)
+        // 手動登録の見分け方。konai-draw など、ほかの konai-* アプリの --toggle は採用しない
+        const looksOwn = /--toggle/.test(command) && /konai[-_ ]?clipper/i.test(command)
         if (!isOwn && !looksOwn) continue
         const found = { path, command, binding: await this.getStr(path, 'binding') }
         if (isOwn) return found
@@ -87,8 +88,8 @@ export class GnomeShortcuts {
     }
   }
 
-  /** accel と重なる相手（スキーマのキー名か、カスタムの name）。無ければ null。調べられないものは飛ばす */
-  async conflict(accel: string, exceptPath?: string): Promise<string | null> {
+  /** accel と重なる相手（GNOME 本体のキー名か、カスタムの name）。無ければ null。調べられないものは飛ばす */
+  async conflict(accel: string, exceptPath?: string): Promise<GnomeConflict | null> {
     const target = toGnome(accel)
     for (const schema of CONFLICT_SCHEMAS) {
       let out: string
@@ -100,14 +101,14 @@ export class GnomeShortcuts {
       for (const line of out.split('\n')) {
         const m = /^(\S+) (\S+) (.*)$/.exec(line)
         if (!m || m[1] !== schema) continue
-        if (parseStrv(m[3]).some((b) => b.includes('<') && sameGnomeBinding(b, target))) return m[2]
+        if (parseStrv(m[3]).some((b) => b.includes('<') && sameGnomeBinding(b, target))) return { kind: 'gnome', name: m[2] }
       }
     }
     try {
       for (const path of await this.list()) {
         if (path === exceptPath) continue
         const binding = await this.getStr(path, 'binding')
-        if (binding && sameGnomeBinding(binding, target)) return (await this.getStr(path, 'name')) || path
+        if (binding && sameGnomeBinding(binding, target)) return { kind: 'custom', name: await this.getStr(path, 'name') }
       }
     } catch {
       /* 一覧が読めなければ重なりは見つからない */
@@ -142,7 +143,8 @@ export class GnomeShortcuts {
             /* コマンドを直せなくても、見つかったキーは返す */
           }
         }
-        return { accelerator: fromGnome(own.binding), offered }
+        // 見つかった（手動登録を採用した）ら、あとで GNOME 側で消されても作り直さない
+        return { accelerator: fromGnome(own.binding), offered: true }
       }
       if (offered) return { accelerator: null, offered }
       return { accelerator: await this.registerDefault(command), offered: true }

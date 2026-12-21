@@ -103,7 +103,8 @@ describe('GnomeShortcuts', () => {
     })
     const g = new GnomeShortcuts(f.run)
     const moved = quoteCommand(['/new place/konaiclipper.appimage', '--toggle'])
-    expect(await g.ensureOnStart({ command: moved, offered: false })).toEqual({ accelerator: 'Super+C', offered: false })
+    // 採用したら offered にする: あとで GNOME 側で消されても作り直さない
+    expect(await g.ensureOnStart({ command: moved, offered: false })).toEqual({ accelerator: 'Super+C', offered: true })
     expect(f.data.has(`${CUSTOM}:${OWN_PATH}\tbinding`)).toBe(false)
     expect(parseStrv(f.data.get(`${MEDIA}\tcustom-keybindings`)!)).toEqual([slot('custom0')])
     // 手動登録のコマンドは今の起動コマンドに直るが、キーは変わらない
@@ -166,7 +167,7 @@ describe('GnomeShortcuts', () => {
       [slot('custom1')]: { name: 'ulancher', command: 'ulauncher-toggle', binding: '<Shift>space' }
     })
     const g = new GnomeShortcuts(f.run)
-    expect(await g.conflict('Shift+Space')).toBe('ulancher')
+    expect(await g.conflict('Shift+Space')).toEqual({ kind: 'custom', name: 'ulancher' })
     expect(await g.conflict('Shift+Space', slot('custom1'))).toBeNull()
     expect(await g.conflict('Control+Alt+V')).toBeNull()
   })
@@ -177,9 +178,9 @@ describe('GnomeShortcuts', () => {
     f.data.set(`${MEDIA}\tscreensaver`, "'<Super>l'")
     f.data.set(`${MEDIA}\tcustom-keybindings`, '@as []')
     const g = new GnomeShortcuts(f.run)
-    expect(await g.conflict('Alt+Control+Q')).toBe('switch-windows')
-    expect(await g.conflict('Super+L')).toBe('screensaver')
-    expect(await g.conflict('Alt+Tab')).toBe('switch-windows')
+    expect(await g.conflict('Alt+Control+Q')).toEqual({ kind: 'gnome', name: 'switch-windows' })
+    expect(await g.conflict('Super+L')).toEqual({ kind: 'gnome', name: 'screensaver' })
+    expect(await g.conflict('Alt+Tab')).toEqual({ kind: 'gnome', name: 'switch-windows' })
   })
 
   test('survives gsettings failure', async () => {
@@ -193,13 +194,47 @@ describe('GnomeShortcuts', () => {
 
   test('ensureOnStart still returns the found binding when fixing the command fails', async () => {
     const f = fakeGsettings()
-    putCustom(f.data, [slot('custom0')], { [slot('custom0')]: { name: 'k', command: 'old --toggle konai', binding: '<Super>c' } })
+    putCustom(f.data, [slot('custom0')], { [slot('custom0')]: { name: 'k', command: 'old --toggle konai-clipper', binding: '<Super>c' } })
     const run: GsettingsRun = async (args) => {
       if (args[0] === 'set') throw new Error('readonly')
       return f.run(args)
     }
     const g = new GnomeShortcuts(run)
-    expect(await g.ensureOnStart({ command: CMD, offered: false })).toEqual({ accelerator: 'Super+C', offered: false })
+    expect(await g.ensureOnStart({ command: CMD, offered: false })).toEqual({ accelerator: 'Super+C', offered: true })
+  })
+
+  test('a deleted adopted binding is not re-registered on the next start', async () => {
+    const f = fakeGsettings()
+    putCustom(f.data, [slot('custom0')], { [slot('custom0')]: { name: 'k', command: '/a/Konai-Clipper.AppImage --toggle', binding: '<Super>c' } })
+    const g = new GnomeShortcuts(f.run)
+    const first = await g.ensureOnStart({ command: CMD, offered: false })
+    expect(first.offered).toBe(true)
+    // 利用者が GNOME の設定から消した
+    f.data.set(`${MEDIA}\tcustom-keybindings`, '@as []')
+    f.sets.length = 0
+    expect(await g.ensureOnStart({ command: CMD, offered: first.offered })).toEqual({ accelerator: null, offered: true })
+    expect(f.sets).toEqual([])
+  })
+
+  test("never adopts nor modifies another konai app's --toggle shortcut", async () => {
+    const f = fakeGsettings()
+    const draw = { name: 'Konai Draw', command: '/home/u/AppImages/konaidraw.appimage --toggle', binding: '<Super>d' }
+    putCustom(f.data, [slot('custom0')], { [slot('custom0')]: draw })
+    const g = new GnomeShortcuts(f.run)
+    expect(await g.findOwn()).toBeNull()
+    expect(await g.ensureOnStart({ command: CMD, offered: false })).toEqual({ accelerator: 'Control+Alt+V', offered: true })
+    expect(f.data.get(`${CUSTOM}:${slot('custom0')}\tcommand`)).toBe(`'${draw.command}'`)
+    expect(f.data.get(`${CUSTOM}:${slot('custom0')}\tbinding`)).toBe("'<Super>d'")
+    expect(f.data.get(`${CUSTOM}:${slot('custom0')}\tname`)).toBe("'Konai Draw'")
+    expect(parseStrv(f.data.get(`${MEDIA}\tcustom-keybindings`)!)).toEqual([slot('custom0'), OWN_PATH])
+  })
+
+  test('adopts konai-clipper spellings', async () => {
+    for (const cmd of ['/x/konai-clipper --toggle', '/x/Konai_Clipper.AppImage --toggle', '/x/konai clipper --toggle', '/x/KonaiClipper --toggle']) {
+      const f = fakeGsettings()
+      putCustom(f.data, [slot('custom0')], { [slot('custom0')]: { name: 'k', command: cmd, binding: '<Super>c' } })
+      expect((await new GnomeShortcuts(f.run).findOwn())?.path).toBe(slot('custom0'))
+    }
   })
 
   test('registerDefault with a path ignores that binding in conflicts and writes to it', async () => {

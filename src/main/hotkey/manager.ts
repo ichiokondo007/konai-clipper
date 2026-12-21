@@ -1,5 +1,5 @@
 /** 呼び出しキーを環境（native / GNOME / その他の Wayland）ごとにまとめて扱う。 */
-import { DEFAULT_ACCELERATORS, fromGnome } from '../../shared/shortcut'
+import { DEFAULT_ACCELERATORS, fromGnome, gnomeConflictLabel } from '../../shared/shortcut'
 import type { HotkeySetResult, HotkeyStatus, Settings } from '@shared/types'
 import { OWN_PATH, type GnomeShortcuts } from './gnome'
 
@@ -117,7 +117,11 @@ export class HotkeyManager {
     const path = this.gnomePath ?? OWN_PATH
     try {
       const other = await gnome.conflict(accel, path)
-      if (other) return { ok: false, reason: 'conflict', with: other }
+      if (other) {
+        // 相手の名前は画面に出せるものだけ渡す（GNOME の内部名は渡さない）
+        const label = gnomeConflictLabel(other)
+        return { ok: false, reason: 'conflict', ...(label ? { with: label } : {}) }
+      }
       await gnome.register(accel, command, path)
     } catch {
       return { ok: false, reason: 'unavailable' }

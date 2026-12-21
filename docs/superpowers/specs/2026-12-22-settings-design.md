@@ -47,14 +47,14 @@ Fedora GNOME（Wayland）では呼び出しキーが何も登録されず、READ
 - `gsettings` コマンドを `execFile` で呼ぶ。テストでは実行関数を差し替える。
 - 自分用の場所は `/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/konai-clipper/`。名前は `konai-clipper`。
 - 起動時の流れ（Linux + Wayland + `XDG_CURRENT_DESKTOP` に GNOME を含み、gsettings が動くとき）:
-  1. 一覧（`custom-keybindings`）から自分のショートカットを探す。自分の場所か、コマンドに `--toggle` と `konai`（大文字小文字は区別しない）を含むもの。README の手順で手動登録したものも採用する。
-  2. 見つかってコマンドが今の起動コマンドと違う（AppImage の場所が変わった）ときは、コマンドだけ直す。キーはそのまま。
+  1. 一覧（`custom-keybindings`）から自分のショートカットを探す。自分の場所か、コマンドに `--toggle` と `konai-clipper`（`konaiclipper`・`konai_clipper`・`konai clipper` も可。大文字小文字は区別しない）を含むもの。README の手順で手動登録したものも採用する。konai-draw など、ほかの konai-* アプリの `--toggle` は採用しない。
+  2. 見つかってコマンドが今の起動コマンドと違う（AppImage の場所が変わった）ときは、コマンドだけ直す。キーはそのまま。見つかったら（手動登録を採用したときも）`gnomeShortcutOffered = true` にする。あとで GNOME 側で消されても作り直さない。
   3. 見つからず、まだ 1 度も自動登録していない（設定の `gnomeShortcutOffered` が false）とき:
      - 既定候補 `Ctrl+Alt+V` → `Super+Shift+V` → `Ctrl+Alt+C` の順に、GNOME のほかのキーと重ならない最初のものを登録する。
      - `gnomeShortcutOffered = true` にする。
   4. 見つからず、自動登録済みのときは、利用者が消したとみなして何もしない。設定画面には「未登録」と「登録する」ボタンを出す。
 - 重なりの検出:
-  - 次のスキーマのキー（`<…>` を含む値）と、ほかのカスタムショートカットを読み、同じ組み合わせがあればその名前を返す。
+  - 次のスキーマのキー（`<…>` を含む値）と、ほかのカスタムショートカットを読み、同じ組み合わせがあればその相手を返す。画面には GNOME の内部名を出さない。よく重なるキーは日本語名（`toggle-message-tray` →「通知一覧を開く」など。`src/shared/shortcut.ts` の対応表）、カスタムは利用者が付けた名前で「GNOME の『○○』と同じキーです。別のキーを選んでください」と出す。対応表に無いキーは「GNOME のほかのショートカットと同じキーです。別のキーを選んでください」と出す。
     - `org.gnome.desktop.wm.keybindings`
     - `org.gnome.shell.keybindings`
     - `org.gnome.mutter.keybindings`

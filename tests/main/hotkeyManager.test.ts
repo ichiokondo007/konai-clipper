@@ -100,11 +100,22 @@ describe('HotkeyManager', () => {
     expect(r.settings).toMatchObject({ hotkeyMode: 'accelerator', accelerator: 'Control+Shift+K' })
   })
 
-  test('gnome conflict', async () => {
-    const r = rig({ env: WAYLAND_GNOME, gnome: { conflict: vi.fn(async () => 'ulancher') } })
+  test('gnome conflict with a custom binding passes its name', async () => {
+    const r = rig({ env: WAYLAND_GNOME, gnome: { conflict: vi.fn(async () => ({ kind: 'custom' as const, name: 'ulancher' })) } })
     await r.m.start()
     expect(await r.m.set('accelerator', 'Control+Alt+U')).toEqual({ ok: false, reason: 'conflict', with: 'ulancher' })
     expect(r.gnome.register).not.toHaveBeenCalled()
+  })
+
+  test('S1 gnome conflict with a GNOME key passes a Japanese label, never the key id', async () => {
+    const conflict = vi.fn(async () => ({ kind: 'gnome' as const, name: 'toggle-message-tray' }))
+    const r = rig({ env: WAYLAND_GNOME, gnome: { conflict } })
+    await r.m.start()
+    expect(await r.m.set('accelerator', 'Super+V')).toEqual({ ok: false, reason: 'conflict', with: '通知一覧を開く' })
+    conflict.mockResolvedValueOnce({ kind: 'gnome', name: 'some-unknown-key' })
+    const res = await r.m.set('accelerator', 'Super+V')
+    expect(res).toEqual({ ok: false, reason: 'conflict' })
+    expect(JSON.stringify(res)).not.toContain('some-unknown-key')
   })
 
   test('gnome rejects double-shift', async () => {

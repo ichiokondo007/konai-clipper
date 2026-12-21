@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'vitest'
 import {
-  DEFAULT_ACCELERATORS, KEY_ERROR_TEXT, displayAccelerator, fromGnome, fromKeyEvent, sameGnomeBinding, toGnome,
+  DEFAULT_ACCELERATORS, KEY_ERROR_TEXT, displayAccelerator, fromGnome, fromKeyEvent, gnomeConflictLabel, sameGnomeBinding, toGnome,
   type KeyLike
 } from '../../src/shared/shortcut'
 
@@ -68,5 +68,34 @@ describe('display', () => {
     expect(DEFAULT_ACCELERATORS).toEqual(['Control+Alt+V', 'Shift+Super+V', 'Control+Alt+C'])
     expect(KEY_ERROR_TEXT['need-modifier']).toBe('Ctrl・Alt・Super のどれかと一緒に押してください')
     expect(KEY_ERROR_TEXT.unsupported).toBe('このキーは使えません')
+  })
+})
+
+describe('gnomeConflictLabel', () => {
+  test('S1 maps common GNOME key ids to Japanese labels', () => {
+    const cases: Record<string, string> = {
+      'toggle-message-tray': '通知一覧を開く',
+      'toggle-overview': 'アクティビティ',
+      'switch-input-source': '入力ソースの切り替え',
+      screenshot: 'スクリーンショット',
+      'show-screenshot-ui': 'スクリーンショット',
+      'toggle-application-view': 'アプリ一覧',
+      'panel-run-dialog': 'コマンド実行',
+      close: 'ウィンドウを閉じる',
+      minimize: 'ウィンドウを最小化',
+      'show-desktop': 'デスクトップを表示',
+      'switch-applications': 'ウィンドウの切り替え',
+      'switch-windows': 'ウィンドウの切り替え'
+    }
+    for (const [id, label] of Object.entries(cases)) expect(gnomeConflictLabel({ kind: 'gnome', name: id })).toBe(label)
+  })
+  test('unknown GNOME ids give no label (the id is never shown)', () => {
+    expect(gnomeConflictLabel({ kind: 'gnome', name: 'toggle-quick-settings' })).toBeNull()
+  })
+  test('custom bindings use their own name; an unnamed one gives no label', () => {
+    expect(gnomeConflictLabel({ kind: 'custom', name: 'ターミナル' })).toBe('ターミナル')
+    expect(gnomeConflictLabel({ kind: 'custom', name: '  ' })).toBeNull()
+    // カスタムの名前が GNOME のキー名と同じでも、利用者が付けた名前なのでそのまま出す
+    expect(gnomeConflictLabel({ kind: 'custom', name: 'close' })).toBe('close')
   })
 })
