@@ -11,16 +11,14 @@ const accelStatus: HotkeyStatus = { env: 'native', mode: 'accelerator', accelera
 
 let api: Record<string, any>
 let onClose: Mock<() => void>
-let onUndoable: Mock<(message: string, undo: () => void) => void>
 
 function setup(status: HotkeyStatus = accelStatus): void {
   api.hotkeyStatus = vi.fn(async () => status)
-  render(<SettingsPanel onClose={onClose} onUndoable={onUndoable} platform="linux" />)
+  render(<SettingsPanel onClose={onClose} platform="linux" />)
 }
 
 beforeEach(() => {
   onClose = vi.fn<() => void>()
-  onUndoable = vi.fn<(message: string, undo: () => void) => void>()
   api = {
     getSettings: vi.fn(async () => settings),
     onSettingsChanged: vi.fn(() => () => {}),
@@ -277,13 +275,36 @@ test('clamps out-of-range limits', async () => {
   await screen.findByText('1〜3650 の範囲にしました')
 })
 
-test('an empty limit is clamped too', async () => {
+test('an empty limit reverts and asks for a number', async () => {
   setup()
-  const input = await limitInput('保存する日数')
+  const input = await limitInput('保存する件数')
   fireEvent.change(input, { target: { value: '' } })
   enter(input)
-  await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ maxDays: 1 }))
-  await screen.findByText('1〜3650 の範囲にしました')
+  await screen.findByText('数字を入れてください')
+  expect(input.value).toBe('10000')
+  expect(input.getAttribute('aria-invalid')).toBe('true')
+  fireEvent.blur(input)
+  await act(async () => {})
+  expect(api.retentionPreview).not.toHaveBeenCalled()
+  expect(api.updateSettings).not.toHaveBeenCalled()
+  // 書き直すと一言は消える
+  fireEvent.change(input, { target: { value: '2' } })
+  expect(screen.queryByText('数字を入れてください')).toBeNull()
+})
+
+test('a failed save reverts the limit and says so', async () => {
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+  api.updateSettings = vi.fn(async () => {
+    throw new Error('ipc')
+  })
+  setup()
+  const input = await limitInput('保存する日数')
+  fireEvent.change(input, { target: { value: '120' } })
+  enter(input)
+  await screen.findByText('保存できませんでした')
+  expect(input.value).toBe('90')
+  expect(api.updateSettings).toHaveBeenCalledWith({ maxDays: 120 })
+  err.mockRestore()
 })
 
 test('confirming the same value calls nothing', async () => {
@@ -302,7 +323,7 @@ async function keywordInput(): Promise<HTMLInputElement> {
   return (await screen.findByPlaceholderText('キーワード（空ならすべて）')) as HTMLInputElement
 }
 
-test('U4 keyword clear is undoable', async () => {
+async function previewGit(): Promise<void> {
   api.clearPreview = vi.fn(async (k: string) => (k === 'git' ? { count: 2, samples: ['git status', 'git log'] } : { count: 9, samples: [] }))
   api.clearHistory = vi.fn(async () => [11, 12])
   setup()
@@ -323,14 +344,61 @@ test('U4 keyword clear is undoable', async () => {
   }
   await screen.findByText('一致: 2 件')
   expect(screen.getByText('「git status」')).toBeTruthy()
+}
+
+test('U4 U7 keyword clear is undoable from the keyboard', async () => {
+  await previewGit()
   fireEvent.click(screen.getByRole('button', { name: '2 件を消す' }))
   await waitFor(() => expect(api.clearHistory).toHaveBeenCalledWith('git'))
   expect(screen.queryByRole('dialog', { name: '確認' })).toBeNull()
-  await waitFor(() => expect(onUndoable).toHaveBeenCalledTimes(1))
-  const [message, undo] = onUndoable.mock.calls[0]
-  expect(message).toBe('2 件を消しました')
-  undo()
+  await screen.findByText('2 件を消しました')
+  const undo = screen.getByRole('button', { name: '元に戻す' })
+  // 消した直後は「元に戻す」にフォーカスがある（Enter で戻せる）
+  expect(document.activeElement).toBe(undo)
+  // 古い件数のままもう一度押させない
+  expect((screen.getByRole('button', { name: /件を消す/ }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(undo)
   expect(api.restoreMany).toHaveBeenCalledWith([11, 12])
+  await screen.findByText('元に戻しました')
+  expect(screen.queryByRole('button', { name: '元に戻す' })).toBeNull()
+  expect(screen.getByRole('dialog', { name: '設定' }).contains(document.activeElement)).toBe(true)
+})
+
+test('U4 the undo stays for 60 seconds', async () => {
+  await previewGit()
+  vi.useFakeTimers()
+  try {
+    fireEvent.click(screen.getByRole('button', { name: '2 件を消す' }))
+    await act(async () => {})
+    expect(screen.getByRole('button', { name: '元に戻す' })).toBeTruthy()
+    act(() => {
+      vi.advanceTimersByTime(5000)
+    })
+    expect(screen.getByRole('button', { name: '元に戻す' })).toBeTruthy()
+    act(() => {
+      vi.advanceTimersByTime(54_000)
+    })
+    expect(screen.getByRole('button', { name: '元に戻す' })).toBeTruthy()
+    act(() => {
+      vi.advanceTimersByTime(1_100)
+    })
+    expect(screen.queryByRole('button', { name: '元に戻す' })).toBeNull()
+    expect(screen.queryByText('2 件を消しました')).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('a failed restore says so', async () => {
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+  api.restoreMany = vi.fn(async () => {
+    throw new Error('ipc')
+  })
+  await previewGit()
+  fireEvent.click(screen.getByRole('button', { name: '2 件を消す' }))
+  fireEvent.click(await screen.findByRole('button', { name: '元に戻す' }))
+  await screen.findByText('元に戻せませんでした')
+  err.mockRestore()
 })
 
 test('clear all asks first', async () => {
@@ -345,7 +413,8 @@ test('clear all asks first', async () => {
   expect(api.clearHistory).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: '消す' }))
   await waitFor(() => expect(api.clearHistory).toHaveBeenCalledWith(''))
-  await waitFor(() => expect(onUndoable).toHaveBeenCalledWith('3 件を消しました', expect.any(Function)))
+  await screen.findByText('3 件を消しました')
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: '元に戻す' }))
 })
 
 test('clear all can be cancelled', async () => {
@@ -357,7 +426,7 @@ test('clear all can be cancelled', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }))
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '確認' })).toBeNull())
   expect(api.clearHistory).not.toHaveBeenCalled()
-  expect(onUndoable).not.toHaveBeenCalled()
+  expect(screen.queryByRole('button', { name: '元に戻す' })).toBeNull()
 })
 
 test('0 件 disables button', async () => {
@@ -394,6 +463,21 @@ test('U5 pause, theme and autostart apply at once', async () => {
   expect(auto.checked).toBe(true)
   fireEvent.click(auto)
   await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ autostart: false }))
+  expect(screen.queryByText('保存できませんでした')).toBeNull()
+})
+
+test('a failed toggle stays as it was and says so', async () => {
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+  api.updateSettings = vi.fn(async () => {
+    throw new Error('ipc')
+  })
+  setup()
+  const auto = (await screen.findByRole('checkbox', { name: 'ログイン時に起動' })) as HTMLInputElement
+  fireEvent.click(auto)
+  await screen.findByText('保存できませんでした')
+  expect(auto.checked).toBe(true)
+  expect((screen.getByRole('radio', { name: 'OS に従う' }) as HTMLInputElement).checked).toBe(true)
+  err.mockRestore()
 })
 
 test('U7 sections are headed and Tab stays inside the panel', async () => {

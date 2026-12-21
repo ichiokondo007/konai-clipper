@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Settings, SettingsPatch } from '@shared/types'
 
-/** 設定の現在値。ほかのウィンドウ・メイン側の変更（onSettingsChanged）にも追従する */
-export function useSettings(): { settings: Settings | null; update: (p: SettingsPatch) => Promise<void> } {
+/**
+ * 設定の現在値。ほかのウィンドウ・メイン側の変更（onSettingsChanged）にも追従する。
+ * update は保存できたら true、できなければ false を返す（値は前のまま）。
+ */
+export function useSettings(): { settings: Settings | null; update: (p: SettingsPatch) => Promise<boolean> } {
   const [settings, setSettings] = useState<Settings | null>(null)
 
   useEffect(() => {
@@ -20,11 +23,13 @@ export function useSettings(): { settings: Settings | null; update: (p: Settings
     }
   }, [])
 
-  const update = useCallback(async (p: SettingsPatch): Promise<void> => {
+  const update = useCallback(async (p: SettingsPatch): Promise<boolean> => {
     try {
       setSettings(await window.clipper.updateSettings(p))
+      return true
     } catch (err) {
       console.error('settings update failed', err)
+      return false
     }
   }, [])
 

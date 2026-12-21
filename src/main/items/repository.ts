@@ -5,6 +5,7 @@ import {
 } from '@shared/types'
 import type { Db } from '../db/connection'
 import { categoryOf } from './category'
+import { UNDO_WINDOW_MS } from '@shared/limits'
 
 export type NewItem = Omit<Item, 'id' | 'createdAt' | 'lastUsedAt' | 'isSnippet' | 'isPinned' | 'folderId' | 'filesMissing' | 'category'>
 
@@ -20,7 +21,7 @@ const COLS = `id, kind, title, text, html, rtf, lang, image_path, thumb_path, wi
   content_hash, created_at, last_used_at, is_snippet, is_pinned, category, folder_id`
 
 /** 削除の取り消しを受け付ける時間。これより新しい論理削除行は物理削除しない。 */
-export const UNDO_WINDOW_MS = 60_000
+export { UNDO_WINDOW_MS }
 
 export interface PathRow { image_path: string | null; thumb_path: string | null }
 

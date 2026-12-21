@@ -584,7 +584,7 @@ export default function App(): React.JSX.Element {
           onClose={closeDialog}
         />
       )}
-      {settingsOpen && <SettingsPanel onClose={closeSettings} onUndoable={showUndo} platform={platform} />}
+      {settingsOpen && <SettingsPanel onClose={closeSettings} platform={platform} />}
       {notice !== null && (
         <Toast
           id={notice.id}

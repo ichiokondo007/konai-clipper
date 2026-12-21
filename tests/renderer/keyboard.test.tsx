@@ -388,16 +388,16 @@ test('settings stay open across hide and show', async () => {
   expect(settingsPanel()!.contains(document.activeElement)).toBe(true)
 })
 
-test('U4 clearing from settings shows the undo toast in the list', async () => {
-  api.clearPreview = vi.fn(async (k: string) => (k === 'git' ? { count: 2, samples: ['git status', 'git log'] } : { count: 0, samples: [] }))
-  api.clearHistory = vi.fn(async () => [4, 5])
-  api.restoreMany = vi.fn(async () => {})
+test('the title bar stays visible above the settings panel', async () => {
   await setup()
   act(() => openSettings())
-  fireEvent.change(await screen.findByPlaceholderText('キーワード（空ならすべて）'), { target: { value: 'git' } })
-  fireEvent.click(await screen.findByRole('button', { name: '2 件を消す' }))
-  await screen.findByText('2 件を消しました')
-  fireEvent.click(screen.getByRole('button', { name: '元に戻す' }))
-  expect(api.restoreMany).toHaveBeenCalledWith([4, 5])
-  await waitFor(() => expect(screen.queryByText('2 件を消しました')).toBeNull())
+  const panel = await screen.findByRole('dialog', { name: '設定' })
+  // パネルはタイトルバー（h-8）の下から始まる。タイトルバーのボタンは押せる
+  expect(panel.className).toContain('top-8')
+  expect(panel.className).not.toContain('inset-0')
+  const gear = screen.getByRole('button', { name: '設定' })
+  expect(panel.contains(gear)).toBe(false)
+  fireEvent.click(gear)
+  expect(settingsPanel()).toBeTruthy()
+  expect(screen.getByRole('button', { name: '固定表示' })).toBeTruthy()
 })
