@@ -48,7 +48,6 @@ describe('GNOME conversion', () => {
     expect(fromGnome('disabled')).toBeNull()
   })
   test('round trip', () => {
-    // 既定候補の 'Super+Shift+V' は修飾の順が正規形（Shift+Super）と違うので、往復では正規形に直る
     for (const a of ['Control+Alt+V', 'Shift+Super+V', 'Control+Alt+C', 'Control+Space', 'F12', 'Alt+PageDown']) expect(fromGnome(toGnome(a))).toBe(a)
   })
   test('sameGnomeBinding ignores case and modifier order', () => {
@@ -66,7 +65,7 @@ describe('display', () => {
     expect(displayAccelerator('CommandOrControl+Shift+V', 'linux')).toBe('Ctrl + Shift + V')
   })
   test('constants', () => {
-    expect(DEFAULT_ACCELERATORS).toEqual(['Control+Alt+V', 'Super+Shift+V', 'Control+Alt+C'])
+    expect(DEFAULT_ACCELERATORS).toEqual(['Control+Alt+V', 'Shift+Super+V', 'Control+Alt+C'])
     expect(KEY_ERROR_TEXT['need-modifier']).toBe('Ctrl・Alt・Super のどれかと一緒に押してください')
     expect(KEY_ERROR_TEXT.unsupported).toBe('このキーは使えません')
   })

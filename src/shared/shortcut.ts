@@ -13,7 +13,7 @@ export type KeyResult =
   | { ok: true; accelerator: string }
   | { ok: false; reason: 'modifier-only' | 'need-modifier' | 'unsupported' }
 
-export const DEFAULT_ACCELERATORS = ['Control+Alt+V', 'Super+Shift+V', 'Control+Alt+C'] as const
+export const DEFAULT_ACCELERATORS = ['Control+Alt+V', 'Shift+Super+V', 'Control+Alt+C'] as const
 
 export const KEY_ERROR_TEXT: Record<'need-modifier' | 'unsupported', string> = {
   'need-modifier': 'Ctrl・Alt・Super のどれかと一緒に押してください',
