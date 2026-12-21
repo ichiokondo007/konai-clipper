@@ -283,11 +283,17 @@ describe('ipc handlers', () => {
     h.restoreMany('1')
     h.restoreMany([1, 'a'])
     h.restoreMany([0])
-    h.restoreMany(Array.from({ length: 10_001 }, (_, i) => i + 1))
     expect(repo.restoreMany).not.toHaveBeenCalled()
     h.restoreMany([1, 2])
     expect(repo.restoreMany).toHaveBeenCalledWith([1, 2])
     expect(notifyChanged).toHaveBeenCalledTimes(1)
+  })
+  test('restoreMany passes through more than 10000 ids and truncates beyond 100000', () => {
+    const { h, repo } = setup()
+    h.restoreMany(Array.from({ length: 10_001 }, (_, i) => i + 1))
+    expect(repo.restoreMany.mock.calls[0]![0]).toHaveLength(10_001)
+    h.restoreMany(Array.from({ length: 100_001 }, (_, i) => i + 1))
+    expect(repo.restoreMany.mock.calls[1]![0]).toHaveLength(100_000)
   })
   test('hotkey handlers wait for start() before answering', async () => {
     const { h, hotkeys, release } = setup()

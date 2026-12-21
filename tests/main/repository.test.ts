@@ -475,6 +475,16 @@ describe('clearHistory / clearPreview / restoreMany', () => {
     expect(repo.get(b)).not.toBeNull()
     expect(repo.clearHistory('git')).toHaveLength(3)
   })
+  test('restoreMany handles many ids at once', () => {
+    let t = 1000
+    const repo = new ItemRepository(openDb(':memory:'), () => t)
+    for (let i = 0; i < 3000; i++) { t++; repo.upsert(txt(`row ${i}`)) }
+    const ids = repo.clearHistory('')
+    expect(ids).toHaveLength(3000)
+    expect(repo.historyCount()).toBe(0)
+    repo.restoreMany(ids)
+    expect(repo.historyCount()).toBe(3000)
+  })
   test('clearPreview counts and samples at most 3 titles, newest first', () => {
     const { repo } = seed()
     expect(repo.clearPreview('git')).toEqual({ count: 3, samples: ['ab git', 'git log', 'git status'] })

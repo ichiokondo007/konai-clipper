@@ -5,7 +5,7 @@ import { textItem } from './clipboard/snapshot'
 import type { FolderRepository } from './items/folders'
 import type { HotkeyManager } from './hotkey/manager'
 import type { ItemRepository } from './items/repository'
-import { clampLimit } from './settings'
+import { clampLimit, LIMITS } from './settings'
 
 /** Upper bound for text pushed from the renderer (characters). */
 export const MAX_COPY_TEXT = 5_000_000
@@ -42,7 +42,8 @@ function imageFileName(createdAt: number): string {
 
 const isId = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0
 const MAX_KEYWORD = 500
-const MAX_IDS = 10_000
+/** clearHistory('') が一度に消せる最大件数 = 件数上限の最大。取り消しで全部戻せるようにする */
+const MAX_IDS = LIMITS.maxItems[1]
 const MAX_ACCELERATOR = 100
 const THEMES = ['system', 'dark', 'light']
 const HOTKEY_MODES = ['double-shift', 'accelerator']
@@ -195,8 +196,10 @@ export function createHandlers(deps: IpcDeps) {
       return ids
     },
     restoreMany(ids: unknown): void {
-      if (!Array.isArray(ids) || ids.length > MAX_IDS || !ids.every(isId)) return
-      repo.restoreMany(ids)
+      if (!Array.isArray(ids)) return
+      const list = ids.slice(0, MAX_IDS)
+      if (!list.every(isId)) return
+      repo.restoreMany(list)
       deps.notifyChanged()
     },
     historyCount: (): number => repo.historyCount(),
