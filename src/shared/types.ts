@@ -42,7 +42,7 @@ export type ThemeSetting = 'system' | 'dark' | 'light'
 export interface Settings {
   theme: ThemeSetting                  // 既定 'system'
   hotkeyMode: 'double-shift' | 'accelerator'   // 既定 'double-shift'
-  accelerator: string                  // 既定 'CommandOrControl+Shift+V'
+  accelerator: string                  // 既定 'Control+Alt+V'
   maxItems: number                     // 既定 10000
   maxDays: number                      // 既定 90
   paused: boolean                      // 既定 false
@@ -50,7 +50,26 @@ export interface Settings {
   windowBounds: WindowBounds | null    // 既定 null（保存された位置・サイズ）
   sidebarOpen: boolean                 // 既定 true
   infoOpen: boolean                    // 既定 true
+  gnomeShortcutOffered: boolean        // 既定 false（GNOME に呼び出しキーを登録しようとしたか。消されても作り直さない）
+  hotkeyNoticeShown: boolean           // 既定 false（呼び出しキーのお知らせを出したか）
 }
+
+export type SettingsPatch = Partial<Pick<Settings, 'theme' | 'paused' | 'autostart' | 'maxItems' | 'maxDays' | 'hotkeyNoticeShown'>>
+
+export interface HotkeyStatus {
+  env: 'native' | 'gnome' | 'manual'
+  mode: 'double-shift' | 'accelerator'   // gnome / manual では常に 'accelerator'
+  accelerator: string | null             // gnome で未登録なら null
+  ok: boolean                            // 今そのキーで呼び出せる見込みか
+  problem?: 'taken' | 'gnome-missing' | 'unavailable'
+  command: string                        // manual 用。コピーして OS に登録する
+}
+
+export type HotkeySetResult =
+  | { ok: true; status: HotkeyStatus }
+  | { ok: false; reason: 'invalid' | 'conflict' | 'taken' | 'unavailable'; with?: string }
+
+export interface ClearPreview { count: number; samples: string[] }
 
 export type UiPatch = Partial<Pick<Settings, 'sidebarOpen' | 'infoOpen'>>
 
