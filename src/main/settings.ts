@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { Settings, WindowBounds } from '@shared/types'
+import { LIMITS } from '@shared/limits'
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'system',
@@ -20,7 +21,7 @@ export const DEFAULT_SETTINGS: Settings = {
 const THEMES = ['system', 'dark', 'light'] as const
 const HOTKEY_MODES = ['double-shift', 'accelerator'] as const
 
-export const LIMITS = { maxItems: [100, 100000], maxDays: [1, 3650] } as const
+export { LIMITS }
 
 /** 数でなければ既定値。範囲の端に丸めて整数にする */
 export function clampLimit(key: 'maxItems' | 'maxDays', v: unknown): number {

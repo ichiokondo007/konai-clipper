@@ -10,6 +10,7 @@ import { Toast } from './components/Toast'
 import { ContextMenu } from './components/ContextMenu'
 import { ConfirmDialog, FOLDER_ERROR_TEXT, NameDialog } from './components/Dialog'
 import { FolderPicker } from './components/FolderPicker'
+import { SettingsPanel } from './components/SettingsPanel'
 import { formatTable, type OutputFormat } from '@shared/table'
 import { tableOf } from './lib/tableOf'
 import type { Category, Folder, FolderFilter, FolderResult, Item } from '@shared/types'
@@ -17,6 +18,12 @@ import { folderPath, normalizeFolderName, subtreeCount, subtreeIds } from '@shar
 import { useItems } from './hooks/useItems'
 import { useFolders } from './hooks/useFolders'
 import { useKeyboard } from './hooks/useKeyboard'
+import { useHotkeyNotice, type HotkeyNotice } from './hooks/useHotkeyNotice'
+import { rendererPlatform } from './lib/platform'
+
+const platform = rendererPlatform()
+/** 呼び出しキーのお知らせは読んで押せるよう長めに出す */
+const HOTKEY_NOTICE_MS = 8000
 
 /** 開いたときに選ぶ位置: ピンしていない最初の項目（無ければ先頭） */
 function firstUnpinned(items: Item[]): number {
@@ -44,8 +51,14 @@ export default function App(): React.JSX.Element {
   const [undoToast, setUndoToast] = useState<UndoToast | null>(null)
   const undoSeq = useRef(0)
   const [previewId, setPreviewId] = useState<number | null>(null)
-  // お知らせトースト。id が変わるとタイマーを引き直す
-  const [notice, setNotice] = useState<{ id: number; message: string } | null>(null)
+  // お知らせトースト。id が変わるとタイマーを引き直す。action があればボタンを出す
+  const [notice, setNotice] = useState<{ id: number; message: string; action?: { label: string; run: () => void }; ms?: number } | null>(
+    null
+  )
+  // 設定画面。ウィンドウを隠して出し直しても開いたまま
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const settingsOpenRef = useRef(settingsOpen)
+  settingsOpenRef.current = settingsOpen
   const [menu, setMenu] = useState<{ x: number; y: number; itemId: number } | null>(null)
   const [category, setCategory] = useState<Category | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(true)
@@ -128,7 +141,7 @@ export default function App(): React.JSX.Element {
         followId.current = null
         setPreviewId(null)
         setMenu(null)
-        searchRef.current?.focus()
+        if (!settingsOpenRef.current) searchRef.current?.focus()
         setTick((n) => n + 1) // 「5分前」などの相対時刻を再計算させる
       }),
     []
@@ -156,6 +169,24 @@ export default function App(): React.JSX.Element {
     gridRef.current?.focus()
   }, [])
   const showNotice = (message: string): void => setNotice((n) => ({ id: (n?.id ?? 0) + 1, message }))
+  // 設定画面を開く（⚙・Ctrl+,・トレイ・お知らせ）。上に出ているメニュー・プレビュー・ダイアログは閉じる
+  const openSettings = useCallback(() => {
+    setMenu(null)
+    setPreviewId(null)
+    setDialog(null)
+    setSettingsOpen(true)
+  }, [])
+  const closeSettings = (): void => {
+    setSettingsOpen(false)
+    searchRef.current?.focus()
+  }
+  useEffect(() => window.clipper.onOpenSettings(openSettings), [openSettings])
+  const showHotkeyNotice = useCallback(
+    (n: HotkeyNotice) =>
+      setNotice((cur) => ({ id: (cur?.id ?? 0) + 1, message: n.message, action: { label: n.actionLabel, run: openSettings }, ms: HOTKEY_NOTICE_MS })),
+    [openSettings]
+  )
+  useHotkeyNotice(showHotkeyNotice, platform)
   // 表示中の項目は id で固定する。一覧が再読込されても入れ替わらず、消えたら閉じる。
   useEffect(() => {
     if (previewId === null) return
@@ -175,6 +206,11 @@ export default function App(): React.JSX.Element {
   const showUndo = (message: string, undo: () => void): void => {
     undoSeq.current += 1
     setUndoToast({ id: undoSeq.current, message, undo })
+  }
+  const runNoticeAction = (): void => {
+    const run = notice?.action?.run
+    setNotice(null)
+    run?.()
   }
   const runUndo = (): void => {
     if (undoToast === null) return
@@ -438,12 +474,13 @@ export default function App(): React.JSX.Element {
       const item = items[selectedIndex]
       if (item) openPicker(item)
     },
-    dialogOpen: dialog !== null
+    dialogOpen: dialog !== null || settingsOpen,
+    openSettings
   })
 
   return (
     <div className="flex h-screen flex-col bg-bg text-text">
-      <TitleBar />
+      <TitleBar onOpenSettings={openSettings} />
       <header className="flex items-center gap-3 border-b border-border px-3 py-2">
         <TabBar tab={tab} onChange={switchTab} />
         <SearchBar ref={searchRef} value={query} onChange={setQuery} />
@@ -547,7 +584,18 @@ export default function App(): React.JSX.Element {
           onClose={closeDialog}
         />
       )}
-      {notice !== null && <Toast id={notice.id} message={notice.message} stacked onExpire={expireNotice} />}
+      {settingsOpen && <SettingsPanel onClose={closeSettings} onUndoable={showUndo} platform={platform} />}
+      {notice !== null && (
+        <Toast
+          id={notice.id}
+          message={notice.message}
+          stacked
+          onExpire={expireNotice}
+          onUndo={notice.action && runNoticeAction}
+          actionLabel={notice.action?.label}
+          ms={notice.ms}
+        />
+      )}
       {undoToast !== null && <Toast id={undoToast.id} message={undoToast.message} onUndo={runUndo} onExpire={expireToast} />}
       <ResizeGrip />
     </div>

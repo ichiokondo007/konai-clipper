@@ -12,25 +12,32 @@ interface ShortcutRecorderProps {
 export function ShortcutRecorder({ value, platform, onRecord, onCancel }: ShortcutRecorderProps): React.JSX.Element {
   const [recording, setRecording] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
   const onRecordRef = useRef(onRecord)
   const onCancelRef = useRef(onCancel)
   onRecordRef.current = onRecord
   onCancelRef.current = onCancel
 
+  /** 記録をやめる（Esc・ほかの場所を押した・フォーカスが外れた） */
+  const cancel = (): void => {
+    setRecording(false)
+    setError(null)
+    onCancelRef.current?.()
+  }
+
   useEffect(() => {
     if (!recording) return
     window.clipper.setRecording(true).catch((err) => console.error('setRecording failed', err))
+    // ほかの場所を押したら記録をやめる（記録中のまま気づかずに次のキーを奪わない）
+    const onPointer = (e: PointerEvent): void => {
+      if (!buttonRef.current?.contains(e.target as Node)) cancel()
+    }
     const onKey = (e: KeyboardEvent): void => {
       if (e.isComposing || e.keyCode === 229) return
       // 記録中のキーは画面側の操作（Esc で閉じる・矢印で移動など）に渡さない
       e.preventDefault()
       e.stopImmediatePropagation()
-      if (e.key === 'Escape') {
-        setRecording(false)
-        setError(null)
-        onCancelRef.current?.()
-        return
-      }
+      if (e.key === 'Escape') return cancel()
       const r = fromKeyEvent(e)
       if (r.ok) {
         setRecording(false)
@@ -43,8 +50,10 @@ export function ShortcutRecorder({ value, platform, onRecord, onCancel }: Shortc
       }
     }
     window.addEventListener('keydown', onKey, true)
+    window.addEventListener('pointerdown', onPointer, true)
     return () => {
       window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('pointerdown', onPointer, true)
       window.clipper.setRecording(false).catch((err) => console.error('setRecording failed', err))
     }
   }, [recording])
@@ -55,7 +64,12 @@ export function ShortcutRecorder({ value, platform, onRecord, onCancel }: Shortc
         <kbd className="rounded-md border border-border bg-bg px-2 py-1 text-[12.5px] text-text">{displayAccelerator(value, platform)}</kbd>
       )}
       <button
+        ref={buttonRef}
         type="button"
+        onBlur={() => {
+          // ほかのウィンドウへ移ったなどでフォーカスが外れたら記録をやめる
+          if (recording) cancel()
+        }}
         onClick={() => {
           setError(null)
           setRecording((r) => !r)

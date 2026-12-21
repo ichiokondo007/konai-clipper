@@ -15,6 +15,7 @@ function item(id: number): Item {
 
 let items: Item[]
 let shown: () => void
+let openSettings: () => void
 let api: Record<string, any> & { search: ReturnType<typeof vi.fn> }
 
 beforeEach(() => {
@@ -41,8 +42,19 @@ beforeEach(() => {
     updateUi: vi.fn(async () => {}),
     listFolders: vi.fn(async () => []),
     folderCounts: vi.fn(async () => ({ byFolder: {}, none: 0 })),
-    getSettings: vi.fn(async () => ({ sidebarOpen: true })),
-    setItemPinned: vi.fn(async () => {})
+    getSettings: vi.fn(async () => ({ sidebarOpen: true, hotkeyNoticeShown: true })),
+    setItemPinned: vi.fn(async () => {}),
+    onSettingsChanged: vi.fn(() => () => {}),
+    onOpenSettings: vi.fn((cb: () => void) => {
+      openSettings = cb
+      return () => {}
+    }),
+    updateSettings: vi.fn(async () => ({})),
+    hotkeyStatus: vi.fn(async () => ({ env: 'native', mode: 'double-shift', accelerator: null, ok: true, command: 'x' })),
+    setRecording: vi.fn(async () => {}),
+    historyCount: vi.fn(async () => 0),
+    clearPreview: vi.fn(async () => ({ count: 0, samples: [] })),
+    retentionPreview: vi.fn(async () => 0)
   }
   vi.stubGlobal('clipper', api)
 })
@@ -284,7 +296,7 @@ function actions(over: Partial<KeyboardActions> = {}): KeyboardActions {
     select: vi.fn(), copyAt: vi.fn(), deleteSelected: vi.fn(), focusSearch: noop, focusGrid: noop, clearQuery: noop,
     hideWindow: vi.fn(), nextTab: vi.fn(), toggleSidebar: vi.fn(), previewOpen: false, canOpenPreview: () => true,
     togglePreview: vi.fn(), closePreview: noop, stepPreview: noop, menuOpen: false, openMenuAtSelection: vi.fn(),
-    togglePinSelected: vi.fn(), snippetSelected: vi.fn(), dialogOpen: false,
+    togglePinSelected: vi.fn(), snippetSelected: vi.fn(), dialogOpen: false, openSettings: vi.fn(),
     ...over
   }
 }
@@ -305,7 +317,8 @@ test('Ctrl+P and Ctrl+S call their actions; with a dialog open only Ctrl+B gets 
     { key: 'p', ctrlKey: true }, { key: 's', ctrlKey: true }, { key: 'Enter' }, { key: ' ' }, { key: 'Delete' },
     { key: 'j' }, { key: 'Tab' }, { key: 'Escape' }, { key: '/' }, { key: '1', altKey: true }, { key: 'F10', shiftKey: true }
   ]) fireEvent.keyDown(window, init)
-  for (const fn of [d.togglePinSelected, d.snippetSelected, d.copyAt, d.togglePreview, d.deleteSelected, d.select, d.nextTab, d.hideWindow, d.openMenuAtSelection]) {
+  fireEvent.keyDown(window, { key: ',', ctrlKey: true })
+  for (const fn of [d.togglePinSelected, d.snippetSelected, d.copyAt, d.togglePreview, d.deleteSelected, d.select, d.nextTab, d.hideWindow, d.openMenuAtSelection, d.openSettings]) {
     expect(fn).not.toHaveBeenCalled()
   }
   fireEvent.keyDown(window, { key: 'b', ctrlKey: true })
@@ -322,4 +335,69 @@ test('Ctrl+P and Ctrl+S do nothing while the preview or the menu is open', () =>
     expect(a.snippetSelected).not.toHaveBeenCalled()
     unmount()
   }
+})
+
+test('Ctrl+, opens settings from the search box, the grid, the preview and the menu', () => {
+  for (const over of [{ isSearchFocused: () => true }, {}, { previewOpen: true }, { menuOpen: true }]) {
+    const a = actions(over)
+    const { unmount } = renderHook(() => useKeyboard(a))
+    fireEvent.keyDown(window, { key: ',', ctrlKey: true })
+    fireEvent.keyDown(window, { key: ',', ctrlKey: true, repeat: true })
+    fireEvent.keyDown(window, { key: ',', ctrlKey: true, altKey: true })
+    expect(a.openSettings).toHaveBeenCalledTimes(1)
+    unmount()
+  }
+})
+
+const settingsPanel = (): HTMLElement | null => screen.queryByRole('dialog', { name: '設定' })
+
+test('U2 U7 Ctrl+, opens settings, grid keys stop, Esc goes back to the list', async () => {
+  const search = await setup()
+  fireEvent.keyDown(search, { key: ',', ctrlKey: true })
+  await screen.findByRole('dialog', { name: '設定' })
+  await screen.findByText('✓ Shift を 2 回押すと呼び出せます')
+  // 開いているあいだ一覧のキー操作は効かない
+  fireEvent.keyDown(document.activeElement!, { key: 'Enter' })
+  fireEvent.keyDown(document.activeElement!, { key: 'Delete' })
+  fireEvent.keyDown(document.activeElement!, { key: 'Tab' })
+  expect(api.copyItem).not.toHaveBeenCalled()
+  expect(api.deleteItem).not.toHaveBeenCalled()
+  expect(settingsPanel()).toBeTruthy()
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  await waitFor(() => expect(settingsPanel()).toBeNull())
+  expect(api.hideWindow).not.toHaveBeenCalled()
+  expect(document.activeElement).toBe(search)
+})
+
+test('U2 the gear and the tray open settings; ← 戻る closes', async () => {
+  await setup()
+  fireEvent.click(screen.getByRole('button', { name: '設定' }))
+  await screen.findByRole('dialog', { name: '設定' })
+  fireEvent.click(screen.getByRole('button', { name: '← 戻る' }))
+  await waitFor(() => expect(settingsPanel()).toBeNull())
+  act(() => openSettings())
+  await screen.findByRole('dialog', { name: '設定' })
+})
+
+test('settings stay open across hide and show', async () => {
+  await setup()
+  act(() => openSettings())
+  await screen.findByRole('dialog', { name: '設定' })
+  act(() => shown())
+  expect(settingsPanel()).toBeTruthy()
+  expect(settingsPanel()!.contains(document.activeElement)).toBe(true)
+})
+
+test('U4 clearing from settings shows the undo toast in the list', async () => {
+  api.clearPreview = vi.fn(async (k: string) => (k === 'git' ? { count: 2, samples: ['git status', 'git log'] } : { count: 0, samples: [] }))
+  api.clearHistory = vi.fn(async () => [4, 5])
+  api.restoreMany = vi.fn(async () => {})
+  await setup()
+  act(() => openSettings())
+  fireEvent.change(await screen.findByPlaceholderText('キーワード（空ならすべて）'), { target: { value: 'git' } })
+  fireEvent.click(await screen.findByRole('button', { name: '2 件を消す' }))
+  await screen.findByText('2 件を消しました')
+  fireEvent.click(screen.getByRole('button', { name: '元に戻す' }))
+  expect(api.restoreMany).toHaveBeenCalledWith([4, 5])
+  await waitFor(() => expect(screen.queryByText('2 件を消しました')).toBeNull())
 })

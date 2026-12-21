@@ -37,6 +37,8 @@ beforeEach(() => {
     listFolders: vi.fn(async () => []),
     folderCounts: vi.fn(async () => ({ byFolder: {}, none: 0 })),
     getSettings: vi.fn(async () => ({ sidebarOpen: true })),
+    onSettingsChanged: vi.fn(() => () => {}),
+    onOpenSettings: vi.fn(() => () => {}),
     setItemPinned: vi.fn(async () => {})
   }
   vi.stubGlobal('clipper', api)

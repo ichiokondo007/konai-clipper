@@ -11,14 +11,16 @@ const accelStatus: HotkeyStatus = { env: 'native', mode: 'accelerator', accelera
 
 let api: Record<string, any>
 let onClose: Mock<() => void>
+let onUndoable: Mock<(message: string, undo: () => void) => void>
 
 function setup(status: HotkeyStatus = accelStatus): void {
   api.hotkeyStatus = vi.fn(async () => status)
-  render(<SettingsPanel onClose={onClose} onUndoable={vi.fn()} platform="linux" />)
+  render(<SettingsPanel onClose={onClose} onUndoable={onUndoable} platform="linux" />)
 }
 
 beforeEach(() => {
   onClose = vi.fn<() => void>()
+  onUndoable = vi.fn<(message: string, undo: () => void) => void>()
   api = {
     getSettings: vi.fn(async () => settings),
     onSettingsChanged: vi.fn(() => () => {}),
@@ -26,7 +28,13 @@ beforeEach(() => {
     setHotkey: vi.fn(async () => ({ ok: true, status: { ...accelStatus, accelerator: 'Control+Alt+K' } })),
     resetHotkey: vi.fn(async () => ({ ok: true, status: accelStatus })),
     setRecording: vi.fn(async () => {}),
-    updateSettings: vi.fn(async () => settings)
+    updateSettings: vi.fn(async (p: Partial<Settings>) => ({ ...settings, ...p })),
+    retentionPreview: vi.fn(async () => 0),
+    clearPreview: vi.fn(async () => ({ count: 0, samples: [] })),
+    clearHistory: vi.fn(async () => []),
+    restoreMany: vi.fn(async () => {}),
+    historyCount: vi.fn(async () => 3210),
+    onItemsChanged: vi.fn(() => () => {})
   }
   vi.stubGlobal('clipper', api)
 })
@@ -156,4 +164,268 @@ test('U6 no internal words', async () => {
     const text = document.body.textContent ?? ''
     for (const w of ['accelerator', 'uiohook', 'gsettings']) expect(text.toLowerCase()).not.toContain(w)
   }
+})
+
+test('recording stops when focus leaves the recorder', async () => {
+  setup()
+  await screen.findByText('✓ Ctrl + Alt + V で呼び出せます')
+  fireEvent.click(screen.getByRole('button', { name: '変更' }))
+  const rec = await screen.findByRole('button', { name: 'キーを押してください（Esc で取消）' })
+  await waitFor(() => expect(api.setRecording).toHaveBeenCalledWith(true))
+  fireEvent.blur(rec)
+  await waitFor(() => expect(api.setRecording).toHaveBeenLastCalledWith(false))
+  expect(screen.getByRole('button', { name: '変更' })).toBeTruthy()
+})
+
+test('recording stops on a click elsewhere', async () => {
+  setup()
+  await screen.findByText('✓ Ctrl + Alt + V で呼び出せます')
+  fireEvent.click(screen.getByRole('button', { name: '変更' }))
+  await waitFor(() => expect(api.setRecording).toHaveBeenCalledWith(true))
+  fireEvent.pointerDown(screen.getByRole('heading', { level: 1, name: '設定' }))
+  await waitFor(() => expect(api.setRecording).toHaveBeenLastCalledWith(false))
+  expect(screen.getByRole('button', { name: '変更' })).toBeTruthy()
+})
+
+// ─ 履歴 ─
+
+const enter = (el: HTMLElement): void => {
+  fireEvent.keyDown(el, { key: 'Enter', code: 'Enter' })
+}
+
+async function limitInput(name: '保存する件数' | '保存する日数'): Promise<HTMLInputElement> {
+  const input = (await screen.findByLabelText(name)) as HTMLInputElement
+  await waitFor(() => expect(input.value).not.toBe(''))
+  return input
+}
+
+test('history section shows limits and count with separators', async () => {
+  setup()
+  expect((await limitInput('保存する件数')).value).toBe('10000')
+  expect((await limitInput('保存する日数')).value).toBe('90')
+  await screen.findByText('いま 3,210 件（ピンとスニペットは数に含めず、消えません）')
+})
+
+test('typing does not call any API until confirmed', async () => {
+  setup()
+  const input = await limitInput('保存する件数')
+  fireEvent.change(input, { target: { value: '200' } })
+  fireEvent.change(input, { target: { value: '2000' } })
+  expect(api.retentionPreview).not.toHaveBeenCalled()
+  expect(api.updateSettings).not.toHaveBeenCalled()
+  fireEvent.blur(input)
+  await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ maxItems: 2000 }))
+  expect(api.retentionPreview).toHaveBeenCalledWith(2000, 90)
+})
+
+test('U4 lowering limit confirms with count', async () => {
+  api.retentionPreview = vi.fn(async () => 1210)
+  setup()
+  const input = await limitInput('保存する件数')
+  fireEvent.change(input, { target: { value: '2000' } })
+  enter(input)
+  const dialog = await screen.findByRole('dialog', { name: '確認' })
+  expect(dialog.textContent).toContain('今ある履歴のうち 1,210 件が削除されます。ピンとスニペットは残ります。')
+  expect(screen.getByRole('button', { name: '削除して変更' })).toBeTruthy()
+  // 確認中のフォーカス移動（blur）で二重に聞かない
+  expect(screen.getAllByRole('dialog', { name: '確認' })).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '確認' })).toBeNull())
+  expect(input.value).toBe('10000')
+  expect(api.updateSettings).not.toHaveBeenCalled()
+})
+
+test('U4 confirming the lower limit saves it', async () => {
+  api.retentionPreview = vi.fn(async () => 5)
+  setup()
+  const input = await limitInput('保存する日数')
+  input.focus()
+  fireEvent.change(input, { target: { value: '30' } })
+  enter(input)
+  await screen.findByRole('dialog', { name: '確認' })
+  fireEvent.click(screen.getByRole('button', { name: '削除して変更' }))
+  await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ maxDays: 30 }))
+  expect(api.retentionPreview).toHaveBeenCalledWith(10000, 30)
+  await waitFor(() => expect(document.activeElement).toBe(input))
+})
+
+test('Esc in the confirm dialog cancels it without closing settings', async () => {
+  api.retentionPreview = vi.fn(async () => 5)
+  setup()
+  const input = await limitInput('保存する日数')
+  fireEvent.change(input, { target: { value: '30' } })
+  enter(input)
+  await screen.findByRole('dialog', { name: '確認' })
+  press({ key: 'Escape', code: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '確認' })).toBeNull())
+  expect(onClose).not.toHaveBeenCalled()
+  expect(input.value).toBe('90')
+})
+
+test('clamps out-of-range limits', async () => {
+  setup()
+  const input = await limitInput('保存する件数')
+  fireEvent.change(input, { target: { value: '5' } })
+  enter(input)
+  await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ maxItems: 100 }))
+  await screen.findByText('100〜100000 の範囲にしました')
+  expect(input.value).toBe('100')
+  const days = await limitInput('保存する日数')
+  fireEvent.change(days, { target: { value: '99999' } })
+  enter(days)
+  await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ maxDays: 3650 }))
+  await screen.findByText('1〜3650 の範囲にしました')
+})
+
+test('an empty limit is clamped too', async () => {
+  setup()
+  const input = await limitInput('保存する日数')
+  fireEvent.change(input, { target: { value: '' } })
+  enter(input)
+  await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ maxDays: 1 }))
+  await screen.findByText('1〜3650 の範囲にしました')
+})
+
+test('confirming the same value calls nothing', async () => {
+  setup()
+  const input = await limitInput('保存する件数')
+  enter(input)
+  fireEvent.blur(input)
+  await act(async () => {})
+  expect(api.retentionPreview).not.toHaveBeenCalled()
+  expect(api.updateSettings).not.toHaveBeenCalled()
+})
+
+// ─ 履歴を消す ─
+
+async function keywordInput(): Promise<HTMLInputElement> {
+  return (await screen.findByPlaceholderText('キーワード（空ならすべて）')) as HTMLInputElement
+}
+
+test('U4 keyword clear is undoable', async () => {
+  api.clearPreview = vi.fn(async (k: string) => (k === 'git' ? { count: 2, samples: ['git status', 'git log'] } : { count: 9, samples: [] }))
+  api.clearHistory = vi.fn(async () => [11, 12])
+  setup()
+  const kw = await keywordInput()
+  expect(screen.getByLabelText('消す履歴のキーワード')).toBe(kw)
+  vi.useFakeTimers()
+  try {
+    fireEvent.change(kw, { target: { value: 'git' } })
+    await act(async () => {
+      vi.advanceTimersByTime(199)
+    })
+    expect(api.clearPreview).not.toHaveBeenCalledWith('git')
+    await act(async () => {
+      vi.advanceTimersByTime(1)
+    })
+  } finally {
+    vi.useRealTimers()
+  }
+  await screen.findByText('一致: 2 件')
+  expect(screen.getByText('「git status」')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '2 件を消す' }))
+  await waitFor(() => expect(api.clearHistory).toHaveBeenCalledWith('git'))
+  expect(screen.queryByRole('dialog', { name: '確認' })).toBeNull()
+  await waitFor(() => expect(onUndoable).toHaveBeenCalledTimes(1))
+  const [message, undo] = onUndoable.mock.calls[0]
+  expect(message).toBe('2 件を消しました')
+  undo()
+  expect(api.restoreMany).toHaveBeenCalledWith([11, 12])
+})
+
+test('clear all asks first', async () => {
+  api.clearPreview = vi.fn(async () => ({ count: 1234, samples: ['a', 'b', 'c'] }))
+  api.clearHistory = vi.fn(async () => [1, 2, 3])
+  setup()
+  await keywordInput()
+  await screen.findByText('一致: 1,234 件')
+  fireEvent.click(screen.getByRole('button', { name: '1,234 件を消す' }))
+  const dialog = await screen.findByRole('dialog', { name: '確認' })
+  expect(dialog.textContent).toContain('履歴 1,234 件をすべて消します。ピンとスニペットは残ります。')
+  expect(api.clearHistory).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '消す' }))
+  await waitFor(() => expect(api.clearHistory).toHaveBeenCalledWith(''))
+  await waitFor(() => expect(onUndoable).toHaveBeenCalledWith('3 件を消しました', expect.any(Function)))
+})
+
+test('clear all can be cancelled', async () => {
+  api.clearPreview = vi.fn(async () => ({ count: 4, samples: [] }))
+  setup()
+  await screen.findByText('一致: 4 件')
+  fireEvent.click(screen.getByRole('button', { name: '4 件を消す' }))
+  await screen.findByRole('dialog', { name: '確認' })
+  fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '確認' })).toBeNull())
+  expect(api.clearHistory).not.toHaveBeenCalled()
+  expect(onUndoable).not.toHaveBeenCalled()
+})
+
+test('0 件 disables button', async () => {
+  setup()
+  await screen.findByText('一致: 0 件')
+  expect((screen.getByRole('button', { name: '0 件を消す' }) as HTMLButtonElement).disabled).toBe(true)
+})
+
+test('button waits for the preview of the new keyword', async () => {
+  api.clearPreview = vi.fn(async () => ({ count: 4, samples: [] }))
+  setup()
+  await screen.findByText('一致: 4 件')
+  fireEvent.change(await keywordInput(), { target: { value: 'x' } })
+  expect((screen.getByRole('button', { name: '4 件を消す' }) as HTMLButtonElement).disabled).toBe(true)
+  await waitFor(() => expect(api.clearPreview).toHaveBeenCalledWith('x'))
+  await waitFor(() => expect((screen.getByRole('button', { name: '4 件を消す' }) as HTMLButtonElement).disabled).toBe(false))
+})
+
+// ─ 記録と表示 ─
+
+test('U5 pause, theme and autostart apply at once', async () => {
+  setup()
+  const pause = (await screen.findByRole('checkbox', { name: '記録を一時停止（コピーしても履歴に残しません）' })) as HTMLInputElement
+  await waitFor(() => expect(pause.checked).toBe(false))
+  fireEvent.click(pause)
+  await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ paused: true }))
+  await waitFor(() => expect(pause.checked).toBe(true))
+  expect((screen.getByRole('radio', { name: 'OS に従う' }) as HTMLInputElement).checked).toBe(true)
+  fireEvent.click(screen.getByRole('radio', { name: 'ダーク' }))
+  await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ theme: 'dark' }))
+  fireEvent.click(screen.getByRole('radio', { name: 'ライト' }))
+  await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ theme: 'light' }))
+  const auto = screen.getByRole('checkbox', { name: 'ログイン時に起動' }) as HTMLInputElement
+  expect(auto.checked).toBe(true)
+  fireEvent.click(auto)
+  await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ autostart: false }))
+})
+
+test('U7 sections are headed and Tab stays inside the panel', async () => {
+  setup()
+  await screen.findByText('✓ Ctrl + Alt + V で呼び出せます')
+  for (const name of ['呼び出しキー', '履歴', '履歴を消す', '記録と表示']) expect(screen.getByRole('heading', { level: 2, name })).toBeTruthy()
+  const back = screen.getByRole('button', { name: '← 戻る' })
+  back.focus()
+  press({ key: 'Tab', code: 'Tab', shiftKey: true })
+  const panel = screen.getByRole('dialog', { name: '設定' })
+  expect(panel.contains(document.activeElement)).toBe(true)
+  expect(document.activeElement).not.toBe(back)
+  press({ key: 'Tab', code: 'Tab' })
+  expect(document.activeElement).toBe(back)
+})
+
+test('U6 no internal words in the whole panel', async () => {
+  api.clearPreview = vi.fn(async () => ({ count: 2, samples: ['x'] }))
+  setup()
+  await screen.findByText('一致: 2 件')
+  await screen.findByText('いま 3,210 件（ピンとスニペットは数に含めず、消えません）')
+  const text = (document.body.textContent ?? '').toLowerCase()
+  for (const w of ['accelerator', 'uiohook', 'gsettings', 'maxitems', 'maxdays', 'retention']) expect(text).not.toContain(w)
+})
+
+test('Esc in the keyword box clears it first, then closes', async () => {
+  setup()
+  const kw = await keywordInput()
+  fireEvent.change(kw, { target: { value: 'git' } })
+  fireEvent.keyDown(kw, { key: 'Escape', code: 'Escape' })
+  expect(kw.value).toBe('')
+  expect(onClose).not.toHaveBeenCalled()
+  fireEvent.keyDown(kw, { key: 'Escape', code: 'Escape' })
+  expect(onClose).toHaveBeenCalledTimes(1)
 })

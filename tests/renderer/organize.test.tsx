@@ -46,6 +46,8 @@ beforeEach(() => {
     listFolders: vi.fn(async () => []),
     folderCounts: vi.fn(async () => ({ byFolder: {}, none: 0 })),
     getSettings: vi.fn(async () => ({ sidebarOpen: true, infoOpen: true })),
+    onSettingsChanged: vi.fn(() => () => {}),
+    onOpenSettings: vi.fn(() => () => {}),
     setItemPinned: vi.fn(async () => {}),
     createFolder: vi.fn(async (name: string, parentId: number | null) => ({ ok: true, folder: { id: 9, parentId, name } })),
     renameFolder: vi.fn(async (id: number, name: string) => ({ ok: true, folder: { id, parentId: null, name } })),
