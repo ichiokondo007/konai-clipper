@@ -155,7 +155,7 @@ test('the settings panel closes when the window is shown again; the tray 「設�
   // 隠れたあと呼び出しキーで出し直した: 一覧に戻って検索欄にフォーカス
   act(() => shown!())
   expect(screen.queryByRole('dialog', { name: '設定' })).toBeNull()
-  expect(document.activeElement?.tagName).toBe('INPUT')
+  expect(document.activeElement).toBe(screen.getByLabelText('検索'))
   // トレイの「設定…」: 本体は表示の通知のあとに settings:open を送る（別々に届いても、まとめて届いても開く）
   act(() => shown!())
   act(() => openSettings!())

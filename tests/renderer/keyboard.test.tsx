@@ -379,12 +379,17 @@ test('U2 the gear and the tray open settings; ← 戻る closes', async () => {
   await screen.findByRole('dialog', { name: '設定' })
 })
 
-test('settings stay open across hide and show', async () => {
+test('showing the window again closes settings and lands on the list', async () => {
   await setup()
   act(() => openSettings())
   await screen.findByRole('dialog', { name: '設定' })
   act(() => shown())
-  expect(settingsPanel()).toBeTruthy()
+  expect(settingsPanel()).toBeNull()
+  expect(document.activeElement).toBe(screen.getByLabelText('検索'))
+  // トレイの「設定…」: 表示の通知のあとに開く通知が届く
+  act(() => shown())
+  act(() => openSettings())
+  await screen.findByRole('dialog', { name: '設定' })
   expect(settingsPanel()!.contains(document.activeElement)).toBe(true)
 })
 
