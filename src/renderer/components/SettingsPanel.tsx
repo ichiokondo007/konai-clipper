@@ -27,6 +27,9 @@ export function SettingsPanel({ onClose, platform }: SettingsPanelProps): React.
   const questionRef = useRef(question)
   questionRef.current = question
   const returnFocus = useRef<HTMLElement | null>(null)
+  // 履歴を消した・戻したら増やす。履歴の件数を読み直させる（items:changed の届く順に頼らない）
+  const [historyVersion, setHistoryVersion] = useState(0)
+  const historyChanged = useCallback(() => setHistoryVersion((v) => v + 1), [])
 
   const ask = useCallback<Ask>(
     (q) =>
@@ -79,10 +82,10 @@ export function SettingsPanel({ onClose, platform }: SettingsPanelProps): React.
           <HotkeySection platform={platform} settings={settings} />
         </Section>
         <Section id="settings-history" title="履歴">
-          <HistorySection settings={settings} update={update} ask={ask} />
+          <HistorySection settings={settings} update={update} ask={ask} version={historyVersion} />
         </Section>
         <Section id="settings-clear" title="履歴を消す">
-          <ClearSection ask={ask} />
+          <ClearSection ask={ask} onChanged={historyChanged} />
         </Section>
         <Section id="settings-record" title="記録と表示">
           <GeneralSection settings={settings} update={update} />

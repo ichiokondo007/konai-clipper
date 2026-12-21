@@ -6,10 +6,12 @@ interface ShortcutRecorderProps {
   platform: string
   onRecord: (accelerator: string) => void
   onCancel?: () => void
+  /** 記録していないときのボタンの文言（既定は「変更」） */
+  label?: string
 }
 
 /** 呼び出しキーの記録。「変更」を押してから、登録したいキーの組み合わせを押す */
-export function ShortcutRecorder({ value, platform, onRecord, onCancel }: ShortcutRecorderProps): React.JSX.Element {
+export function ShortcutRecorder({ value, platform, onRecord, onCancel, label = '変更' }: ShortcutRecorderProps): React.JSX.Element {
   const [recording, setRecording] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -80,7 +82,7 @@ export function ShortcutRecorder({ value, platform, onRecord, onCancel }: Shortc
           recording ? 'border-accent text-accent' : 'border-border text-text'
         }`}
       >
-        {recording ? 'キーを押してください（Esc で取消）' : '変更'}
+        {recording ? 'キーを押してください（Esc で取消）' : label}
       </button>
       {error && (
         <p role="alert" className="basis-full text-[12px] text-danger">

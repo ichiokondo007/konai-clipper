@@ -59,7 +59,8 @@ function LimitField({ id, label, unit, value, note, onChange, onCommit }: LimitF
 }
 
 /** 件数・日数の上限。確定（Enter / フォーカスを外す）までは何も呼ばない */
-export function HistorySection({ settings, update, ask }: SectionProps & { ask: Ask }): React.JSX.Element {
+/** version が変わると（この画面で履歴を消した・戻した）件数を読み直す */
+export function HistorySection({ settings, update, ask, version = 0 }: SectionProps & { ask: Ask; version?: number }): React.JSX.Element {
   const [draft, setDraft] = useState<Record<LimitKey, string>>({ maxItems: '', maxDays: '' })
   const [note, setNote] = useState<Partial<Record<LimitKey, Note>>>({})
   const [total, setTotal] = useState<number | null>(null)
@@ -90,7 +91,7 @@ export function HistorySection({ settings, update, ask }: SectionProps & { ask: 
       stale = true
       off()
     }
-  }, [])
+  }, [version])
 
   const setDraftOf = (key: LimitKey, v: string): void => setDraft((o) => ({ ...o, [key]: v }))
   const setNoteOf = (key: LimitKey, v: Note | undefined): void => setNote((o) => ({ ...o, [key]: v }))

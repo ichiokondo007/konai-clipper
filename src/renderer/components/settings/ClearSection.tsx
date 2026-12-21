@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { UNDO_WINDOW_MS } from '@shared/limits'
-import { button, count, field, type Ask } from './common'
+import { button, count, dangerButton, field, type Ask } from './common'
 
 interface ClearPreviewState {
   keyword: string
@@ -18,7 +18,7 @@ const DONE_MS = 3000
  * キーワードに一致する履歴（ピン・スニペット以外）を消す。
  * 消したあとは、本体が戻せるあいだ（60 秒）ボタンの下に「元に戻す」を出す。キーボードでもすぐ押せるようフォーカスを移す。
  */
-export function ClearSection({ ask }: { ask: Ask }): React.JSX.Element {
+export function ClearSection({ ask, onChanged }: { ask: Ask; onChanged?: () => void }): React.JSX.Element {
   const [keyword, setKeyword] = useState('')
   const [preview, setPreview] = useState<ClearPreviewState | null>(null)
   const [version, setVersion] = useState(0)
@@ -28,6 +28,11 @@ export function ClearSection({ ask }: { ask: Ask }): React.JSX.Element {
   const keywordRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => window.clipper.onItemsChanged(() => setVersion((v) => v + 1)), [])
+  /** 消した・戻したあとは自分で読み直す（items:changed がいつ届くかに頼らない） */
+  const reload = (): void => {
+    setVersion((v) => v + 1)
+    onChanged?.()
+  }
   useEffect(() => {
     let stale = false
     const t = setTimeout(() => {
@@ -69,6 +74,7 @@ export function ClearSection({ ask }: { ask: Ask }): React.JSX.Element {
       const ids = await window.clipper.clearHistory(keyword)
       setPreview(null) // 消した後の件数が届くまで、古い件数で押させない
       setResult(ids.length > 0 ? { kind: 'undo', ids } : null)
+      reload()
     } catch (err) {
       console.error('clear history failed', err)
       setResult({ kind: 'failed', text: '消せませんでした' })
@@ -81,7 +87,10 @@ export function ClearSection({ ask }: { ask: Ask }): React.JSX.Element {
     keywordRef.current?.focus() // ボタンが消えてもフォーカスが迷子にならないように
     window.clipper
       .restoreMany(ids)
-      .then(() => setResult({ kind: 'done' }))
+      .then(() => {
+        setResult({ kind: 'done' })
+        reload()
+      })
       .catch((err) => {
         console.error('restore failed', err)
         setResult({ kind: 'failed', text: '元に戻せませんでした' })
@@ -122,7 +131,7 @@ export function ClearSection({ ask }: { ask: Ask }): React.JSX.Element {
         )}
       </div>
       <div>
-        <button type="button" disabled={!ready || n === 0 || busy} onClick={() => void clear()} className={button}>
+        <button type="button" disabled={!ready || n === 0 || busy} onClick={() => void clear()} className={dangerButton}>
           {count(n)} 件を消す
         </button>
       </div>

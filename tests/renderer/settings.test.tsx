@@ -117,6 +117,46 @@ test('native radios switch mode and call setHotkey', async () => {
   await waitFor(() => expect(api.setHotkey).toHaveBeenCalledWith('accelerator', 'Control+Alt+V'))
 })
 
+test('native radio back to Shift 2 回 calls setHotkey(double-shift)', async () => {
+  api.setHotkey = vi.fn(async () => ({ ok: true, status: { ...accelStatus, mode: 'double-shift', accelerator: 'Control+Alt+V' } }))
+  setup()
+  await screen.findByText('✓ Ctrl + Alt + V で呼び出せます')
+  fireEvent.click(screen.getByRole('radio', { name: 'Shift を 2 回' }))
+  await screen.findByText('✓ Shift を 2 回押すと呼び出せます')
+  expect(api.setHotkey).toHaveBeenCalledWith('double-shift')
+  expect((screen.getByRole('radio', { name: 'Shift を 2 回' }) as HTMLInputElement).checked).toBe(true)
+  expect(screen.queryByRole('button', { name: '変更' })).toBeNull()
+})
+
+test('U3 a taken key after choosing the combination keeps the choice and lets you record another', async () => {
+  const doubleShift = { ...accelStatus, mode: 'double-shift' as const }
+  api.setHotkey = vi.fn(async (mode: string, a?: string) =>
+    a === 'Control+Alt+K' ? { ok: true, status: { ...accelStatus, accelerator: 'Control+Alt+K' } } : { ok: false, reason: 'taken' }
+  )
+  setup(doubleShift)
+  await screen.findByText('✓ Shift を 2 回押すと呼び出せます')
+  fireEvent.click(screen.getByRole('radio', { name: 'キーの組み合わせ' }))
+  await screen.findByText('Ctrl + Alt + V はほかのアプリが使っています。「変更」を押して別のキーを選んでください')
+  // 選んだほうのまま。今動いているのは Shift 2 回（状態行）
+  expect((screen.getByRole('radio', { name: 'キーの組み合わせ' }) as HTMLInputElement).checked).toBe(true)
+  expect(screen.getByText('✓ Shift を 2 回押すと呼び出せます')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '変更' }))
+  press({ key: 'k', code: 'KeyK', ctrlKey: true, altKey: true })
+  await screen.findByText('✓ Ctrl + Alt + K で呼び出せます')
+  expect(api.setHotkey).toHaveBeenLastCalledWith('accelerator', 'Control+Alt+K')
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect((screen.getByRole('radio', { name: 'キーの組み合わせ' }) as HTMLInputElement).checked).toBe(true)
+})
+
+test('S1 a GNOME conflict without a nameable partner gives a plain message', async () => {
+  api.setHotkey = vi.fn(async () => ({ ok: false, reason: 'conflict' }))
+  setup({ env: 'gnome', mode: 'accelerator', accelerator: 'Control+Alt+V', ok: true, command: 'x' })
+  await screen.findByText('✓ Ctrl + Alt + V で呼び出せます')
+  fireEvent.click(screen.getByRole('button', { name: '変更' }))
+  press({ key: 'v', code: 'KeyV', metaKey: true })
+  await screen.findByText('GNOME のほかのショートカットと同じキーです。別のキーを選んでください')
+})
+
 test('gnome hides double-shift', async () => {
   setup({ env: 'gnome', mode: 'accelerator', accelerator: 'Control+Alt+V', ok: true, command: 'x' })
   await screen.findByText('✓ Ctrl + Alt + V で呼び出せます')
@@ -124,12 +164,32 @@ test('gnome hides double-shift', async () => {
   expect(screen.getByText('GNOME のキーボードショートカットに登録しています。Wayland では Shift 2 回は使えません。')).toBeTruthy()
 })
 
-test('gnome-missing offers register', async () => {
+test('S3 gnome-missing does not look registered and offers one register button', async () => {
   setup({ env: 'gnome', mode: 'accelerator', accelerator: null, ok: false, problem: 'gnome-missing', command: 'x' })
   await screen.findByText('呼び出しキーが登録されていません')
+  // 設定ファイルのキー（Ctrl+Alt+V）を登録済みのように出さない
+  expect(screen.queryByText('Ctrl + Alt + V')).toBeNull()
+  expect(screen.queryByText(/登録しています/)).toBeNull()
+  expect(screen.queryByRole('button', { name: '既定に戻す' })).toBeNull()
+  expect(screen.getAllByRole('button', { name: '登録する' })).toHaveLength(1)
+  expect(screen.getByRole('button', { name: 'キーを選んで登録' })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '登録する' }))
   await waitFor(() => expect(api.resetHotkey).toHaveBeenCalled())
   await screen.findByText('✓ Ctrl + Alt + V で呼び出せます')
+  expect(screen.getByRole('button', { name: '既定に戻す' })).toBeTruthy()
+})
+
+test('S3 gnome-missing: a chosen key registers it; no free default says which button to use', async () => {
+  api.resetHotkey = vi.fn(async () => ({ ok: false, reason: 'conflict' }))
+  api.setHotkey = vi.fn(async () => ({ ok: true, status: { env: 'gnome', mode: 'accelerator', accelerator: 'Control+Alt+K', ok: true, command: 'x' } }))
+  setup({ env: 'gnome', mode: 'accelerator', accelerator: null, ok: false, problem: 'gnome-missing', command: 'x' })
+  fireEvent.click(await screen.findByRole('button', { name: '登録する' }))
+  await screen.findByText('空いている既定のキーがありません。「キーを選んで登録」で別のキーを選んでください')
+  fireEvent.click(screen.getByRole('button', { name: 'キーを選んで登録' }))
+  press({ key: 'k', code: 'KeyK', ctrlKey: true, altKey: true })
+  await screen.findByText('✓ Ctrl + Alt + K で呼び出せます')
+  expect(api.setHotkey).toHaveBeenCalledWith('accelerator', 'Control+Alt+K')
+  expect(screen.getByText('GNOME のキーボードショートカットに登録しています。Wayland では Shift 2 回は使えません。')).toBeTruthy()
 })
 
 test('taken status and failed reset reasons', async () => {
@@ -362,6 +422,42 @@ test('U4 U7 keyword clear is undoable from the keyboard', async () => {
   await screen.findByText('元に戻しました')
   expect(screen.queryByRole('button', { name: '元に戻す' })).toBeNull()
   expect(screen.getByRole('dialog', { name: '設定' }).contains(document.activeElement)).toBe(true)
+})
+
+test('S2 after clear and after undo the preview and the count refresh by themselves', async () => {
+  // 本体の履歴を真似る。items:changed は届かない（onItemsChanged は何もしない偽物のまま）
+  let left = 5
+  api.clearPreview = vi.fn(async () => ({ count: left, samples: [] }))
+  api.historyCount = vi.fn(async () => 3200 + left)
+  api.clearHistory = vi.fn(async () => {
+    left = 0
+    return [1, 2, 3, 4, 5]
+  })
+  api.restoreMany = vi.fn(async () => {
+    left = 5
+  })
+  setup()
+  await screen.findByText('一致: 5 件')
+  await screen.findByText('いま 3,205 件（ピンとスニペットは数に含めず、消えません）')
+  fireEvent.click(screen.getByRole('button', { name: '5 件を消す' }))
+  await screen.findByRole('dialog', { name: '確認' })
+  fireEvent.click(screen.getByRole('button', { name: '消す' }))
+  await screen.findByText('5 件を消しました')
+  await screen.findByText('一致: 0 件')
+  await screen.findByText('いま 3,200 件（ピンとスニペットは数に含めず、消えません）')
+  fireEvent.click(screen.getByRole('button', { name: '元に戻す' }))
+  await screen.findByText('元に戻しました')
+  await screen.findByText('一致: 5 件')
+  await screen.findByText('いま 3,205 件（ピンとスニペットは数に含めず、消えません）')
+  expect((screen.getByRole('button', { name: '5 件を消す' }) as HTMLButtonElement).disabled).toBe(false)
+})
+
+test('S4 the clear button looks destructive', async () => {
+  api.clearPreview = vi.fn(async () => ({ count: 3, samples: [] }))
+  setup()
+  const btn = await screen.findByRole('button', { name: '3 件を消す' })
+  expect(btn.className).toContain('text-danger')
+  expect(btn.className).toContain('border-danger')
 })
 
 test('U4 the undo stays for 60 seconds', async () => {
