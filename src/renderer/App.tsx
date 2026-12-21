@@ -55,10 +55,9 @@ export default function App(): React.JSX.Element {
   const [notice, setNotice] = useState<{ id: number; message: string; action?: { label: string; run: () => void }; ms?: number } | null>(
     null
   )
-  // 設定画面。ウィンドウを隠して出し直しても開いたまま
+  // 設定画面。ウィンドウを出し直すたびに閉じる（呼び出しキーで出したら、いつも履歴の一覧が出る）。
+  // トレイの「設定…」は本体が window:shown のあとに settings:open を送るので、閉じてから開き直して開いたままになる
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const settingsOpenRef = useRef(settingsOpen)
-  settingsOpenRef.current = settingsOpen
   const [menu, setMenu] = useState<{ x: number; y: number; itemId: number } | null>(null)
   const [category, setCategory] = useState<Category | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(true)
@@ -141,7 +140,8 @@ export default function App(): React.JSX.Element {
         followId.current = null
         setPreviewId(null)
         setMenu(null)
-        if (!settingsOpenRef.current) searchRef.current?.focus()
+        setSettingsOpen(false)
+        searchRef.current?.focus()
         setTick((n) => n + 1) // 「5分前」などの相対時刻を再計算させる
       }),
     []

@@ -139,3 +139,30 @@ test('the notice expires after 8 seconds', async () => {
   })
   expect(screen.queryByText('呼び出しキーは Ctrl + Alt + V です')).toBeNull()
 })
+
+test('the settings panel closes when the window is shown again; the tray 「設定…」 still ends open', async () => {
+  let openSettings: (() => void) | undefined
+  Object.assign(api, appApi(), {
+    onOpenSettings: vi.fn((cb: () => void) => {
+      openSettings = cb
+      return () => {}
+    })
+  })
+  render(<App />)
+  await screen.findByText('呼び出しキーは Ctrl + Alt + V です')
+  act(() => openSettings!())
+  await screen.findByRole('dialog', { name: '設定' })
+  // 隠れたあと呼び出しキーで出し直した: 一覧に戻って検索欄にフォーカス
+  act(() => shown!())
+  expect(screen.queryByRole('dialog', { name: '設定' })).toBeNull()
+  expect(document.activeElement?.tagName).toBe('INPUT')
+  // トレイの「設定…」: 本体は表示の通知のあとに settings:open を送る（別々に届いても、まとめて届いても開く）
+  act(() => shown!())
+  act(() => openSettings!())
+  await screen.findByRole('dialog', { name: '設定' })
+  act(() => {
+    shown!()
+    openSettings!()
+  })
+  expect(screen.getByRole('dialog', { name: '設定' })).toBeTruthy()
+})
