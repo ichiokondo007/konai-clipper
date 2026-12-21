@@ -13,6 +13,28 @@ export const SAVE_FAILED_TEXT = '保存できませんでした'
 
 const FOCUSABLE = 'input, button, select, textarea, [tabindex]:not([tabindex="-1"])'
 
+/** ラジオは選ばれているもの（どれも選ばれていなければ先頭）だけを Tab で止める。グループ内は矢印キーで動く */
+function tabStop(el: HTMLElement, all: HTMLElement[]): boolean {
+  if (!(el instanceof HTMLInputElement) || el.type !== 'radio' || !el.name) return true
+  const group = all.filter((o): o is HTMLInputElement => o instanceof HTMLInputElement && o.type === 'radio' && o.name === el.name)
+  return el.checked || (!group.some((o) => o.checked) && group[0] === el)
+}
+
+/** Tab / Shift+Tab のフォーカスを container の中でだけ回す */
+export function trapTab(e: KeyboardEvent, container: HTMLElement | null): void {
+  e.preventDefault()
+  const all = [...(container?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((el) => !el.hasAttribute('disabled'))
+  const list = all.filter((el) => tabStop(el, all))
+  if (list.length === 0) return
+  const cur = document.activeElement
+  const inCurGroup = (el: HTMLElement): boolean =>
+    cur instanceof HTMLInputElement && cur.type === 'radio' && el instanceof HTMLInputElement && el.type === 'radio' && el.name === cur.name
+  // 選ばれていないラジオにいるときは、同じグループの止まり位置にいるものとして数える
+  const i = list.findIndex((el) => el === cur || inCurGroup(el))
+  const next = e.shiftKey ? (i <= 0 ? list.length - 1 : i - 1) : (i + 1) % list.length
+  list[next].focus()
+}
+
 interface DialogProps {
   label: string
   onClose: () => void
@@ -36,14 +58,7 @@ export function Dialog({ label, onClose, children }: DialogProps): React.JSX.Ele
         closeRef.current()
         return
       }
-      if (e.key === 'Tab') {
-        e.preventDefault()
-        const list = [...(panelRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((el) => !el.hasAttribute('disabled'))
-        if (list.length === 0) return
-        const i = list.indexOf(document.activeElement as HTMLElement)
-        const next = e.shiftKey ? (i <= 0 ? list.length - 1 : i - 1) : (i + 1) % list.length
-        list[next].focus()
-      }
+      if (e.key === 'Tab') trapTab(e, panelRef.current)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)

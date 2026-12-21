@@ -11,7 +11,9 @@ import { readFilePaths } from './clipboard/files'
 import { electronClipboardPort } from './clipboard/port'
 import { readSnapshot } from './clipboard/snapshot'
 import { writeItem } from './clipboard/writer'
+import { execGsettings, GnomeShortcuts, quoteCommand } from './hotkey/gnome'
 import { setupHotkey } from './hotkey'
+import { HotkeyManager } from './hotkey/manager'
 import { openDb } from './db/connection'
 import { nativeImageOps } from './images/native-ops'
 import { imageSignature } from './images/signature'
@@ -19,7 +21,7 @@ import { ImageStore } from './images/store'
 import { registerIpc } from './ipc'
 import { FolderRepository } from './items/folders'
 import { ItemRepository } from './items/repository'
-import { prune } from './items/retention'
+import { prune, retentionPreview } from './items/retention'
 import { dataPaths } from './paths'
 import { registerClipProtocol, registerClipScheme } from './protocol'
 import { loadSettings, trySaveSettings } from './settings'
@@ -33,6 +35,7 @@ import {
   resizeBy,
   resolveTheme,
   sendToWindow,
+  setOnHide,
   setPinned,
   showWindow,
   suppressBlurHide,
@@ -51,7 +54,15 @@ const debug = (...a: unknown[]): void => {
   }
 }
 const HOUR_MS = 3_600_000
-const TRAY_KEYS: (keyof Settings)[] = ['theme', 'hotkeyMode', 'accelerator', 'paused', 'autostart']
+const TRAY_KEYS: (keyof Settings)[] = ['theme', 'paused', 'autostart']
+
+/** GNOME に登録する起動コマンド。開発実行では null（KONAI_SHORTCUT_TEST=1 のときだけ確認用に登録する） */
+function launchCommand(): string | null {
+  if (process.env['APPIMAGE']) return quoteCommand([process.env['APPIMAGE'], '--toggle'])
+  if (app.isPackaged) return quoteCommand([process.execPath, '--toggle'])
+  if (process.env['KONAI_SHORTCUT_TEST'] === '1') return quoteCommand([process.execPath, app.getAppPath(), '--toggle'])
+  return null
+}
 
 registerClipScheme() // must run before app ready
 const launches = createLaunchQueue<string[]>()
@@ -104,7 +115,11 @@ function start(): void {
     if (changed.includes('theme')) applyTheme()
     if (changed.includes('autostart')) applyAutostart()
     if (changed.some((k) => TRAY_KEYS.includes(k))) tray.refresh()
-    onSettingsChanged(settings, prev)
+    if (changed.some((k) => k !== 'windowBounds')) sendToWindow('settings:changed', settings)
+    if (changed.includes('maxItems') || changed.includes('maxDays')) {
+      runRetention()
+      notifyChanged()
+    }
   }
 
   createMainWindow({
@@ -149,6 +164,21 @@ function start(): void {
       return 'failed'
     }
   }
+  // 呼び出し（ホットキー・--toggle・トレイ）はすべて manager.onToggle を通す。IPC もここを通す
+  const hotkeys = new HotkeyManager({
+    getSettings: () => settings,
+    updateSettings,
+    toggle: toggleWindow,
+    gnome: process.platform === 'linux' ? new GnomeShortcuts(execGsettings) : null,
+    command: launchCommand(),
+    register: (s, toggle) => setupHotkey(s, toggle, debug)
+  })
+  setOnHide(() => hotkeys.setRecording(false)) // 隠す（IPC・ぼかし・切り替え）で記録中の保護を解除
+
+  // hotkey:* は start() の完了を待って答える。start はトレイ作成後に呼ぶので、待ち合わせは先に作っておく
+  let releaseHotkeys!: () => void
+  const hotkeysReady = new Promise<void>((r) => (releaseHotkeys = r))
+
   registerIpc({
     repo,
     folders,
@@ -161,15 +191,11 @@ function start(): void {
     setPinned,
     isPinned,
     resizeBy,
-    saveImageAs
+    saveImageAs,
+    hotkeys,
+    hotkeysReady,
+    retentionPreview: (maxItems, maxDays) => retentionPreview(db, Date.now(), { maxItems, maxDays })
   })
-
-  let disposeHotkey = setupHotkey(settings, toggleWindow, debug)
-  const onSettingsChanged = (s: Settings, prev: Settings): void => {
-    if (s.hotkeyMode === prev.hotkeyMode && s.accelerator === prev.accelerator) return
-    disposeHotkey()
-    disposeHotkey = setupHotkey(s, toggleWindow, debug)
-  }
 
   const applyAutostart = (): void => {
     if (app.isPackaged) setAutostart(settings.autostart) // dev runs would register the bare electron binary
@@ -178,20 +204,28 @@ function start(): void {
     getSettings: () => settings,
     update: updateSettings,
     show: showWindow,
-    toggle: toggleWindowFromTray
+    toggle: () => hotkeys.onToggle(toggleWindowFromTray),
+    openSettings: () => {
+      showWindow()
+      sendToWindow('settings:open')
+    }
   })
   applyAutostart()
+  hotkeys
+    .start()
+    .catch((err) => debug('hotkey start failed', err))
+    .finally(releaseHotkeys)
 
   launches.attach((argv) => {
     debug('second-instance argv', argv.slice(1).join(' '))
     if (parseArgs(argv).toggle) {
-      toggleWindow()
+      hotkeys.onToggle()
       debug('toggled, visible=' + (BrowserWindow.getAllWindows()[0]?.isVisible() ?? 'n/a'))
     } else showWindow()
   })
   app.on('window-all-closed', () => {}) // tray-resident: never quit on last window
   app.on('quit', () => {
-    disposeHotkey()
+    hotkeys.dispose()
     watcher.stop()
     clearInterval(retentionTimer)
     try {

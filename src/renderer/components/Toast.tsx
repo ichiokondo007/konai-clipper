@@ -11,13 +11,25 @@ interface ToastProps {
   message?: string
   /** 別のトーストの上に重ねて表示する */
   stacked?: boolean
+  /** onUndo のボタンの文言 */
+  actionLabel?: string
+  /** 表示しておく時間 */
+  ms?: number
 }
 
-export function Toast({ id, onUndo, onExpire, message = '削除しました', stacked = false }: ToastProps): React.JSX.Element {
+export function Toast({
+  id,
+  onUndo,
+  onExpire,
+  message = '削除しました',
+  stacked = false,
+  actionLabel = '元に戻す',
+  ms = TOAST_MS
+}: ToastProps): React.JSX.Element {
   useEffect(() => {
-    const t = setTimeout(onExpire, TOAST_MS)
+    const t = setTimeout(onExpire, ms)
     return () => clearTimeout(t)
-  }, [id, onExpire])
+  }, [id, onExpire, ms])
   return (
     <div
       role="status"
@@ -25,8 +37,8 @@ export function Toast({ id, onUndo, onExpire, message = '削除しました', st
     >
       <span>{message}</span>
       {onUndo && (
-        <button onClick={onUndo} className="font-medium text-accent hover:underline">
-          元に戻す
+        <button onClick={onUndo} className="rounded font-medium text-accent outline-none hover:underline focus-visible:ring-1 focus-visible:ring-accent">
+          {actionLabel}
         </button>
       )}
     </div>

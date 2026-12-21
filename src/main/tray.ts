@@ -7,6 +7,7 @@ export interface TrayDeps {
   update: (patch: Partial<Settings>) => void
   show: () => void
   toggle: () => void
+  openSettings: () => void
 }
 
 /** On GNOME the tray icon needs the AppIndicator/KStatusNotifierItem shell extension to be visible. */
@@ -22,15 +23,12 @@ export function createTray(deps: TrayDeps): { refresh: () => void } {
     const theme = (label: string, value: Settings['theme']): Electron.MenuItemConstructorOptions => ({
       label, type: 'radio', checked: s.theme === value, click: () => deps.update({ theme: value })
     })
-    const hotkey = (label: string, value: Settings['hotkeyMode']): Electron.MenuItemConstructorOptions => ({
-      label, type: 'radio', checked: s.hotkeyMode === value, click: () => deps.update({ hotkeyMode: value })
-    })
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: '開く', click: deps.show },
         { label: '記録を一時停止', type: 'checkbox', checked: s.paused, click: (i) => deps.update({ paused: i.checked }) },
         { label: 'テーマ', submenu: [theme('OS に従う', 'system'), theme('ダーク', 'dark'), theme('ライト', 'light')] },
-        { label: '呼び出しキー', submenu: [hotkey('Shift 2回', 'double-shift'), hotkey('Ctrl+Shift+V', 'accelerator')] },
+        { label: '設定…', click: deps.openSettings },
         { label: 'ログイン時に起動', type: 'checkbox', checked: s.autostart, click: (i) => deps.update({ autostart: i.checked }) },
         { type: 'separator' },
         { label: '終了', click: () => app.quit() }

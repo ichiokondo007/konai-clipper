@@ -1,5 +1,5 @@
 import { describe, test, expect, vi } from 'vitest'
-import type { Item, SnippetUndo } from '../../src/shared/types'
+import type { HotkeyStatus, Item, Settings, SnippetUndo } from '../../src/shared/types'
 
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn() } }))
 const { createHandlers } = await import('../../src/main/ipc')
@@ -25,7 +25,11 @@ function setup(found: Item | null = item) {
     makeSnippet: vi.fn((): SnippetUndo | null => ({ id: 7, wasPinned: true, lastUsedAt: 1 })),
     undoSnippet: vi.fn(),
     unsnippet: vi.fn(),
-    moveToFolder: vi.fn(() => true)
+    moveToFolder: vi.fn(() => true),
+    clearPreview: vi.fn(() => ({ count: 2, samples: ['a', 'b'] })),
+    clearHistory: vi.fn(() => [1, 2]),
+    restoreMany: vi.fn(),
+    historyCount: vi.fn(() => 5)
   }
   const folders = {
     list: vi.fn(() => []),
@@ -41,7 +45,7 @@ function setup(found: Item | null = item) {
   })
   const hideWindow = vi.fn(() => void calls.push('hide'))
   const notifyChanged = vi.fn(() => void calls.push('changed'))
-  const getSettings = vi.fn()
+  const getSettings = vi.fn(() => ({ maxItems: 100 }) as unknown as Settings)
   const updateSettings = vi.fn()
   let pinned = false
   const setPinned = vi.fn((on: boolean) => {
@@ -50,8 +54,18 @@ function setup(found: Item | null = item) {
   const isPinned = vi.fn(() => pinned)
   const resizeBy = vi.fn()
   const saveImageAs = vi.fn(async (_src: string, _name: string): Promise<'saved' | 'canceled' | 'failed'> => 'saved')
-  const h = createHandlers({ repo, folders, watcher, writeItem, hideWindow, notifyChanged, getSettings, updateSettings, setPinned, isPinned, resizeBy, saveImageAs })
-  return { h, calls, repo, folders, notifyChanged, writeItem, updateSettings, setPinned, resizeBy, saveImageAs, hideWindow }
+  const status: HotkeyStatus = { env: 'gnome', mode: 'accelerator', accelerator: 'Control+Alt+V', nativeOk: true } as unknown as HotkeyStatus
+  let release!: () => void
+  const hotkeysReady = new Promise<void>((r) => (release = r))
+  const hotkeys = {
+    status: vi.fn(() => status),
+    set: vi.fn(async () => ({ ok: true as const, status })),
+    reset: vi.fn(async () => ({ ok: true as const, status })),
+    setRecording: vi.fn()
+  }
+  const retentionPreview = vi.fn(() => 4)
+  const h = createHandlers({ repo, folders, watcher, writeItem, hideWindow, notifyChanged, getSettings, updateSettings, setPinned, isPinned, resizeBy, saveImageAs, hotkeys, hotkeysReady, retentionPreview })
+  return { h, hotkeys, release, retentionPreview, calls, repo, folders, notifyChanged, writeItem, updateSettings, setPinned, resizeBy, saveImageAs, hideWindow }
 }
 
 describe('ipc handlers', () => {
@@ -237,5 +251,78 @@ describe('ipc handlers', () => {
     expect(s.repo.search).toHaveBeenLastCalledWith({ ...q, folder: 4 })
     s.h.search({ ...q, folder: 'none' })
     expect(s.repo.search).toHaveBeenLastCalledWith({ ...q, folder: 'none' })
+  })
+
+  test('updateSettings keeps known keys, clamps limits, and returns the resulting settings', () => {
+    const { h, updateSettings } = setup()
+    const r = h.updateSettings({ maxItems: 5, foo: 1 })
+    expect(updateSettings).toHaveBeenCalledWith({ maxItems: 100 })
+    expect(r).toEqual({ maxItems: 100 })
+  })
+  test('updateSettings rejects hotkey keys and bad values', () => {
+    const { h, updateSettings } = setup()
+    h.updateSettings({ hotkeyMode: 'accelerator', accelerator: 'X', gnomeShortcutOffered: true, theme: 'pink', paused: 'yes' })
+    expect(updateSettings).not.toHaveBeenCalled()
+    h.updateSettings({ theme: 'dark', paused: true, autostart: false, hotkeyNoticeShown: true, maxDays: 'abc' })
+    expect(updateSettings).toHaveBeenCalledWith({ theme: 'dark', paused: true, autostart: false, hotkeyNoticeShown: true, maxDays: 90 })
+  })
+  test('clearHistory with a non-string returns [] and does nothing', () => {
+    const { h, repo, notifyChanged } = setup()
+    expect(h.clearHistory(123)).toEqual([])
+    expect(repo.clearHistory).not.toHaveBeenCalled()
+    expect(notifyChanged).not.toHaveBeenCalled()
+  })
+  test('clearHistory truncates the keyword to 500 chars and notifies', () => {
+    const { h, repo, notifyChanged } = setup()
+    expect(h.clearHistory('x'.repeat(600))).toEqual([1, 2])
+    expect(repo.clearHistory).toHaveBeenCalledWith('x'.repeat(500))
+    expect(notifyChanged).toHaveBeenCalledTimes(1)
+  })
+  test('restoreMany drops invalid ids payloads and notifies on valid ones', () => {
+    const { h, repo, notifyChanged } = setup()
+    h.restoreMany('1')
+    h.restoreMany([1, 'a'])
+    h.restoreMany([0])
+    expect(repo.restoreMany).not.toHaveBeenCalled()
+    h.restoreMany([1, 2])
+    expect(repo.restoreMany).toHaveBeenCalledWith([1, 2])
+    expect(notifyChanged).toHaveBeenCalledTimes(1)
+  })
+  test('restoreMany passes through more than 10000 ids and truncates beyond 100000', () => {
+    const { h, repo } = setup()
+    h.restoreMany(Array.from({ length: 10_001 }, (_, i) => i + 1))
+    expect(repo.restoreMany.mock.calls[0]![0]).toHaveLength(10_001)
+    h.restoreMany(Array.from({ length: 100_001 }, (_, i) => i + 1))
+    expect(repo.restoreMany.mock.calls[1]![0]).toHaveLength(100_000)
+  })
+  test('hotkey handlers wait for start() before answering', async () => {
+    const { h, hotkeys, release } = setup()
+    let done = false
+    const p = h.hotkeyStatus().then((s) => ((done = true), s))
+    await Promise.resolve()
+    expect(done).toBe(false)
+    expect(hotkeys.status).not.toHaveBeenCalled()
+    release()
+    await expect(p).resolves.toMatchObject({ env: 'gnome' })
+  })
+  test('setHotkey validates mode and accelerator', async () => {
+    const { h, hotkeys, release } = setup()
+    release()
+    await expect(h.setHotkey({ mode: 'bogus' })).resolves.toEqual({ ok: false, reason: 'invalid' })
+    await expect(h.setHotkey({ mode: 'accelerator', accelerator: 'a'.repeat(101) })).resolves.toEqual({ ok: false, reason: 'invalid' })
+    await expect(h.setHotkey({ mode: 'accelerator', accelerator: 5 })).resolves.toEqual({ ok: false, reason: 'invalid' })
+    expect(hotkeys.set).not.toHaveBeenCalled()
+    await h.setHotkey({ mode: 'accelerator', accelerator: 'Control+Alt+V' })
+    expect(hotkeys.set).toHaveBeenCalledWith('accelerator', 'Control+Alt+V')
+  })
+  test('setRecording passes only true as on; retentionPreview clamps; historyCount passes through', () => {
+    const { h, hotkeys, retentionPreview } = setup()
+    h.setRecording('true')
+    expect(hotkeys.setRecording).toHaveBeenLastCalledWith(false)
+    h.setRecording(true)
+    expect(hotkeys.setRecording).toHaveBeenLastCalledWith(true)
+    expect(h.retentionPreview({ maxItems: 1, maxDays: 99999 })).toBe(4)
+    expect(retentionPreview).toHaveBeenCalledWith(100, 3650)
+    expect(h.historyCount()).toBe(5)
   })
 })

@@ -32,6 +32,8 @@ beforeEach(() => {
     countByCategory: vi.fn(async () => ({ all: 3, text: 3, cli: 0, url: 0, notion: 0, file: 0, folder: 0, image: 0, other: 0 })),
     updateUi: vi.fn(async () => {}),
     getSettings: vi.fn(async () => ({ sidebarOpen: true, infoOpen: true })),
+    onSettingsChanged: vi.fn(() => () => {}),
+    onOpenSettings: vi.fn(() => () => {}),
     setItemPinned: vi.fn(async () => {}),
     listFolders: vi.fn(async () => []),
     folderCounts: vi.fn(async () => ({ byFolder: {}, none: 0 })),

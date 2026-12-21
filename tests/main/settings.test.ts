@@ -2,7 +2,7 @@ import { describe, test, expect } from 'vitest'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DEFAULT_SETTINGS, loadSettings, saveSettings, trySaveSettings } from '../../src/main/settings'
+import { DEFAULT_SETTINGS, clampLimit, loadSettings, saveSettings, trySaveSettings } from '../../src/main/settings'
 
 const tmp = (): string => join(mkdtempSync(join(tmpdir(), 'settings-')), 'settings.json')
 const withJson = (v: unknown): string => {
@@ -14,9 +14,10 @@ const withJson = (v: unknown): string => {
 describe('settings', () => {
   test('loadSettings returns defaults when file is missing', () => {
     expect(loadSettings(tmp())).toEqual({
-      theme: 'system', hotkeyMode: 'double-shift', accelerator: 'CommandOrControl+Shift+V',
+      theme: 'system', hotkeyMode: 'double-shift', accelerator: 'Control+Alt+V',
       maxItems: 10000, maxDays: 90, paused: false, autostart: true,
-      windowBounds: null, sidebarOpen: true, infoOpen: true
+      windowBounds: null, sidebarOpen: true, infoOpen: true,
+      gnomeShortcutOffered: false, hotkeyNoticeShown: false
     })
   })
 
@@ -27,11 +28,11 @@ describe('settings', () => {
     expect(loadSettings(withJson('null'))).toEqual(DEFAULT_SETTINGS)
   })
 
-  test('maxItems/maxDays: integers clamped to >= 1, non-numbers fall back', () => {
+  test('maxItems/maxDays: integers clamped into range, non-numbers fall back', () => {
     const s = loadSettings(withJson({ maxItems: 0, maxDays: -5 }))
-    expect([s.maxItems, s.maxDays]).toEqual([1, 1])
-    const f = loadSettings(withJson({ maxItems: 12.9, maxDays: 0.2 }))
-    expect([f.maxItems, f.maxDays]).toEqual([12, 1])
+    expect([s.maxItems, s.maxDays]).toEqual([100, 1])
+    const f = loadSettings(withJson({ maxItems: 123.9, maxDays: 0.2 }))
+    expect([f.maxItems, f.maxDays]).toEqual([123, 1])
     const bad = loadSettings(withJson({ maxItems: '5', maxDays: null }))
     expect([bad.maxItems, bad.maxDays]).toEqual([10000, 90])
     expect(loadSettings(withJson({ maxItems: 1e999 })).maxItems).toBe(10000) // Infinity は JSON で null になる
@@ -39,8 +40,8 @@ describe('settings', () => {
 
   test('theme / hotkeyMode outside unions fall back; accelerator must be non-empty string', () => {
     const s = loadSettings(withJson({ theme: 'blue', hotkeyMode: 'x', accelerator: '  ' }))
-    expect([s.theme, s.hotkeyMode, s.accelerator]).toEqual(['system', 'double-shift', 'CommandOrControl+Shift+V'])
-    expect(loadSettings(withJson({ accelerator: 5 })).accelerator).toBe('CommandOrControl+Shift+V')
+    expect([s.theme, s.hotkeyMode, s.accelerator]).toEqual(['system', 'double-shift', 'Control+Alt+V'])
+    expect(loadSettings(withJson({ accelerator: 5 })).accelerator).toBe('Control+Alt+V')
     expect(loadSettings(withJson({ accelerator: 'Alt+X', hotkeyMode: 'accelerator' }))).toMatchObject({
       accelerator: 'Alt+X', hotkeyMode: 'accelerator'
     })
@@ -70,7 +71,7 @@ describe('settings', () => {
 
   test('saveSettings then loadSettings round-trips (creates parent dir)', () => {
     const f = join(mkdtempSync(join(tmpdir(), 'settings-')), 'sub', 'settings.json')
-    const s = { ...DEFAULT_SETTINGS, theme: 'light' as const, paused: true, maxItems: 5 }
+    const s = { ...DEFAULT_SETTINGS, theme: 'light' as const, paused: true, maxItems: 500 }
     saveSettings(f, s)
     expect(loadSettings(f)).toEqual(s)
   })
@@ -94,5 +95,24 @@ describe('settings', () => {
     const f = tmp()
     expect(trySaveSettings(f, { ...DEFAULT_SETTINGS, theme: 'dark' }, () => {})).toBe(true)
     expect(loadSettings(f).theme).toBe('dark')
+  })
+
+  test('new flags default to false and only accept booleans', () => {
+    expect([DEFAULT_SETTINGS.gnomeShortcutOffered, DEFAULT_SETTINGS.hotkeyNoticeShown]).toEqual([false, false])
+    expect(DEFAULT_SETTINGS.accelerator).toBe('Control+Alt+V')
+    const on = loadSettings(withJson({ gnomeShortcutOffered: true, hotkeyNoticeShown: true }))
+    expect([on.gnomeShortcutOffered, on.hotkeyNoticeShown]).toEqual([true, true])
+    const bad = loadSettings(withJson({ gnomeShortcutOffered: 'yes', hotkeyNoticeShown: 1 }))
+    expect([bad.gnomeShortcutOffered, bad.hotkeyNoticeShown]).toEqual([false, false])
+  })
+
+  test('clampLimit rounds to the range ends and falls back for non-numbers', () => {
+    expect(clampLimit('maxItems', 5)).toBe(100)
+    expect(clampLimit('maxItems', 999999)).toBe(100000)
+    expect(clampLimit('maxDays', 99999)).toBe(3650)
+    expect(clampLimit('maxDays', 0)).toBe(1)
+    expect(clampLimit('maxItems', 250.7)).toBe(250)
+    expect(clampLimit('maxItems', 'x')).toBe(10000)
+    expect(clampLimit('maxDays', NaN)).toBe(90)
   })
 })

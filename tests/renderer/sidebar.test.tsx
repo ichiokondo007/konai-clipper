@@ -29,6 +29,8 @@ beforeEach(() => {
     listFolders: vi.fn(async () => []),
     folderCounts: vi.fn(async () => ({ byFolder: {}, none: 0 })),
     getSettings: vi.fn(async () => ({ sidebarOpen: true })),
+    onSettingsChanged: vi.fn(() => () => {}),
+    onOpenSettings: vi.fn(() => () => {}),
     copyItem: vi.fn(async () => ({ ok: true })),
     deleteItem: vi.fn(async (id: number) => {
       all = all.filter((i) => i.id !== id)

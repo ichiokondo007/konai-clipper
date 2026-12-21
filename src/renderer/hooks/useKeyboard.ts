@@ -27,8 +27,10 @@ export interface KeyboardActions {
   togglePinSelected: () => void
   /** Ctrl+S: 履歴タブはスニペットに登録…、スニペットタブは区分を変更… */
   snippetSelected: () => void
-  /** アプリ内ダイアログの表示中は Ctrl+B 以外のキーをグリッドへ渡さない */
+  /** アプリ内ダイアログ・設定画面の表示中は Ctrl+B 以外のキーをグリッドへ渡さない */
   dialogOpen: boolean
+  /** Ctrl+,: 設定画面を開く（検索欄・グリッド・プレビュー・メニューのどこからでも） */
+  openSettings: () => void
 }
 
 const NAV: Record<string, NavKey> = {
@@ -53,6 +55,8 @@ export function useKeyboard(actions: KeyboardActions): void {
 
       // ダイアログ表示中のキーはダイアログ自身が扱う
       if (a.dialogOpen) return
+
+      if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key === ',') return stop(), e.repeat ? undefined : a.openSettings()
 
       // 右クリックメニュー表示中は、キーをメニュー（ContextMenu）が受け取る。グリッドへは渡さない
       if (a.menuOpen) return

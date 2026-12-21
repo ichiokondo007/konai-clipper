@@ -160,9 +160,15 @@ export function applyTheme(): void {
   if (!w.webContents.isLoading()) w.webContents.send('theme:changed', theme)
 }
 
-export function sendToWindow(channel: string): void {
+export function sendToWindow(channel: string, payload?: unknown): void {
   const w = alive()
-  if (w && !w.webContents.isLoading()) w.webContents.send(channel)
+  if (w && !w.webContents.isLoading()) w.webContents.send(channel, ...(payload === undefined ? [] : [payload]))
+}
+
+let onHide: (() => void) | null = null
+/** Called after the window hides (IPC hide, blur, toggle). */
+export function setOnHide(fn: () => void): void {
+  onHide = fn
 }
 
 export function createMainWindow(opts: {
@@ -262,6 +268,7 @@ export function hideWindow(): void {
     /* saving the position must never keep the window from hiding */
   }
   w.hide()
+  onHide?.()
 }
 
 function runToggle(w: BrowserWindow, action: 'show' | 'hide' | 'focus'): void {

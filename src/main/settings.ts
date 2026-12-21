@@ -1,25 +1,34 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { Settings, WindowBounds } from '@shared/types'
+import { LIMITS } from '@shared/limits'
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'system',
   hotkeyMode: 'double-shift',
-  accelerator: 'CommandOrControl+Shift+V',
+  accelerator: 'Control+Alt+V',
   maxItems: 10000,
   maxDays: 90,
   paused: false,
   autostart: true,
   windowBounds: null,
   sidebarOpen: true,
-  infoOpen: true
+  infoOpen: true,
+  gnomeShortcutOffered: false,
+  hotkeyNoticeShown: false
 }
 
 const THEMES = ['system', 'dark', 'light'] as const
 const HOTKEY_MODES = ['double-shift', 'accelerator'] as const
 
-const positiveInt = (v: unknown, fallback: number): number =>
-  typeof v === 'number' && Number.isFinite(v) ? Math.max(1, Math.trunc(v)) : fallback
+export { LIMITS }
+
+/** 数でなければ既定値。範囲の端に丸めて整数にする */
+export function clampLimit(key: 'maxItems' | 'maxDays', v: unknown): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return DEFAULT_SETTINGS[key]
+  const [min, max] = LIMITS[key]
+  return Math.min(max, Math.max(min, Math.trunc(v)))
+}
 
 const oneOf = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T =>
   allowed.includes(v as T) ? (v as T) : fallback
@@ -48,13 +57,15 @@ export function loadSettings(file: string): Settings {
     theme: oneOf(raw.theme, THEMES, d.theme),
     hotkeyMode: oneOf(raw.hotkeyMode, HOTKEY_MODES, d.hotkeyMode),
     accelerator: typeof raw.accelerator === 'string' && raw.accelerator.trim() !== '' ? raw.accelerator : d.accelerator,
-    maxItems: positiveInt(raw.maxItems, d.maxItems),
-    maxDays: positiveInt(raw.maxDays, d.maxDays),
+    maxItems: clampLimit('maxItems', raw.maxItems),
+    maxDays: clampLimit('maxDays', raw.maxDays),
     paused: typeof raw.paused === 'boolean' ? raw.paused : d.paused,
     autostart: typeof raw.autostart === 'boolean' ? raw.autostart : d.autostart,
     windowBounds: validBounds(raw.windowBounds),
     sidebarOpen: typeof raw.sidebarOpen === 'boolean' ? raw.sidebarOpen : d.sidebarOpen,
-    infoOpen: typeof raw.infoOpen === 'boolean' ? raw.infoOpen : d.infoOpen
+    infoOpen: typeof raw.infoOpen === 'boolean' ? raw.infoOpen : d.infoOpen,
+    gnomeShortcutOffered: typeof raw.gnomeShortcutOffered === 'boolean' ? raw.gnomeShortcutOffered : d.gnomeShortcutOffered,
+    hotkeyNoticeShown: typeof raw.hotkeyNoticeShown === 'boolean' ? raw.hotkeyNoticeShown : d.hotkeyNoticeShown
   }
 }
 

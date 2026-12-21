@@ -1,7 +1,7 @@
 import { describe, test, expect } from 'vitest'
 import { openDb } from '../../src/main/db/connection'
 import { ItemRepository, type NewItem } from '../../src/main/items/repository'
-import { prune } from '../../src/main/items/retention'
+import { prune, retentionPreview } from '../../src/main/items/retention'
 
 const DAY = 86_400_000
 const NOW = 1_000 * DAY
@@ -95,5 +95,29 @@ describe('prune', () => {
     prune(db, NOW, { maxItems: 10000, maxDays: 90 })
     expect(repo.get(a)).not.toBeNull()
     expect(repo.get(b)).not.toBeNull()
+  })
+})
+
+describe('retentionPreview', () => {
+  test('does not count soft-deleted, pinned or snippet rows', () => {
+    const { db, repo, add } = setup()
+    for (let i = 1; i <= 5; i++) add(`i${i}`, NOW - (6 - i) * 1000)
+    repo.softDelete(add('gone', NOW - 200 * DAY))
+    repo.setPinned(add('pin', NOW - 300 * DAY), true)
+    repo.makeSnippet(add('snip', NOW - 300 * DAY), null)
+    expect(retentionPreview(db, NOW, opts)).toBe(2) // only i1, i2 are over maxItems=3
+  })
+  test('equals the live rows removed by prune', () => {
+    const { db, repo, add } = setup()
+    for (let i = 1; i <= 6; i++) add(`i${i}`, NOW - (7 - i) * 1000)
+    add('stale', NOW - 100 * DAY)
+    const keep = add('kept', NOW - 400 * DAY)
+    repo.setPinned(keep, true)
+    const live = (): number => (db.sqlite.prepare('SELECT COUNT(*) AS n FROM items WHERE deleted_at IS NULL').get() as { n: number }).n
+    const preview = retentionPreview(db, NOW, opts)
+    const before = live()
+    prune(db, NOW, opts)
+    expect(before - live()).toBe(preview)
+    expect(preview).toBeGreaterThan(0)
   })
 })

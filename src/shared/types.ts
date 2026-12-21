@@ -42,7 +42,7 @@ export type ThemeSetting = 'system' | 'dark' | 'light'
 export interface Settings {
   theme: ThemeSetting                  // 既定 'system'
   hotkeyMode: 'double-shift' | 'accelerator'   // 既定 'double-shift'
-  accelerator: string                  // 既定 'CommandOrControl+Shift+V'
+  accelerator: string                  // 既定 'Control+Alt+V'
   maxItems: number                     // 既定 10000
   maxDays: number                      // 既定 90
   paused: boolean                      // 既定 false
@@ -50,7 +50,27 @@ export interface Settings {
   windowBounds: WindowBounds | null    // 既定 null（保存された位置・サイズ）
   sidebarOpen: boolean                 // 既定 true
   infoOpen: boolean                    // 既定 true
+  gnomeShortcutOffered: boolean        // 既定 false（GNOME に呼び出しキーを登録しようとしたか。消されても作り直さない）
+  hotkeyNoticeShown: boolean           // 既定 false（呼び出しキーのお知らせを出したか）
 }
+
+export type SettingsPatch = Partial<Pick<Settings, 'theme' | 'paused' | 'autostart' | 'maxItems' | 'maxDays' | 'hotkeyNoticeShown'>>
+
+export interface HotkeyStatus {
+  env: 'native' | 'gnome' | 'manual'
+  mode: 'double-shift' | 'accelerator'   // gnome / manual では常に 'accelerator'
+  accelerator: string | null             // gnome で未登録なら null
+  ok: boolean                            // 今そのキーで呼び出せる見込みか
+  problem?: 'taken' | 'gnome-missing' | 'unavailable'
+  command: string                        // manual 用。コピーして OS に登録する
+}
+
+export type HotkeySetResult =
+  | { ok: true; status: HotkeyStatus }
+  // with: 重なった相手の画面に出す名前（日本語名かカスタムの名前）。出せる名前が無いときは無い
+  | { ok: false; reason: 'invalid' | 'conflict' | 'taken' | 'unavailable'; with?: string }
+
+export interface ClearPreview { count: number; samples: string[] }
 
 export type UiPatch = Partial<Pick<Settings, 'sidebarOpen' | 'infoOpen'>>
 
@@ -70,6 +90,16 @@ export interface ClipperApi {
   isPinned(): Promise<boolean>
   resizeBy(dx: number, dy: number): Promise<void> // サイズ変更グリップ。最小サイズで止まる
   getSettings(): Promise<Settings>
+  hotkeyStatus(): Promise<HotkeyStatus>
+  setHotkey(mode: Settings['hotkeyMode'], accelerator?: string): Promise<HotkeySetResult>
+  resetHotkey(): Promise<HotkeySetResult>
+  setRecording(on: boolean): Promise<void>           // キー記録中の保護（呼び出しキーでウィンドウを閉じない）
+  updateSettings(p: SettingsPatch): Promise<Settings> // 検証・丸め後の値を返す
+  retentionPreview(maxItems: number, maxDays: number): Promise<number> // 今すぐ消える件数
+  clearPreview(keyword: string): Promise<ClearPreview>
+  clearHistory(keyword: string): Promise<number[]>   // 論理削除した id
+  restoreMany(ids: number[]): Promise<void>
+  historyCount(): Promise<number>                    // ピン・スニペット以外の未削除の件数
   saveImage(id: number): Promise<{ ok: boolean; canceled?: boolean }> // 画像を名前を付けて保存。ウィンドウは閉じない
   setItemPinned(id: number, on: boolean): Promise<void>                       // 項目の ★（ウィンドウの固定表示 setPinned とは別）
   makeSnippet(id: number, folderId: number | null): Promise<SnippetUndo | null> // スニペットに登録（ピンは外れる）。失敗は null
@@ -85,4 +115,6 @@ export interface ClipperApi {
   onItemsChanged(cb: () => void): () => void   // 解除関数を返す
   onShown(cb: () => void): () => void          // ウィンドウ表示のたび（検索欄リセット用）
   onThemeChanged(cb: (t: 'dark' | 'light') => void): () => void
+  onSettingsChanged(cb: (s: Settings) => void): () => void
+  onOpenSettings(cb: () => void): () => void
 }

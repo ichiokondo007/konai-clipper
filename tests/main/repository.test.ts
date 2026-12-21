@@ -431,3 +431,73 @@ describe('ItemRepository', () => {
     })
   })
 })
+
+describe('clearHistory / clearPreview / restoreMany', () => {
+  const seed = () => {
+    let t = 1000
+    const repo = new ItemRepository(openDb(':memory:'), () => t)
+    const add = (text: string) => { t += 10; return repo.upsert(txt(text)).id }
+    const a = add('git status')
+    const b = add('git log')
+    const c = add('hello world')
+    const pinned = add('git pinned')
+    repo.setPinned(pinned, true)
+    const snip = add('git snippet')
+    repo.makeSnippet(snip, null)
+    const d = add('ab git')
+    return { repo, a, b, c, pinned, snip, d, bump: (n: number) => (t = n) }
+  }
+  test('clearHistory(keyword) soft-deletes matches only; pins and snippets survive', () => {
+    const { repo, a, b, c, pinned, d } = seed()
+    expect(repo.clearHistory('git').sort()).toEqual([a, b, d].sort())
+    expect(repo.get(c)).not.toBeNull()
+    expect(repo.get(pinned)).not.toBeNull()
+    expect(repo.search({ text: 'git', tab: 'snippets', limit: 10 })).toHaveLength(1)
+    expect(repo.search(hist())).toHaveLength(2) // c + pinned
+  })
+  test('empty keyword targets all non-pinned history, not snippets', () => {
+    const { repo, pinned, snip } = seed()
+    expect(repo.clearHistory('')).toHaveLength(4)
+    expect(repo.get(pinned)).not.toBeNull()
+    expect(repo.get(snip)).not.toBeNull()
+    expect(repo.historyCount()).toBe(0)
+  })
+  test('short keywords use substring match like search', () => {
+    const { repo, d } = seed()
+    expect(repo.clearHistory('ab')).toEqual([d])
+  })
+  test('restoreMany brings them back', () => {
+    const { repo, a, b } = seed()
+    const ids = repo.clearHistory('git')
+    expect(repo.get(a)).toBeNull()
+    repo.restoreMany(ids)
+    expect(repo.get(a)).not.toBeNull()
+    expect(repo.get(b)).not.toBeNull()
+    expect(repo.clearHistory('git')).toHaveLength(3)
+  })
+  test('restoreMany handles many ids at once', () => {
+    let t = 1000
+    const repo = new ItemRepository(openDb(':memory:'), () => t)
+    for (let i = 0; i < 3000; i++) { t++; repo.upsert(txt(`row ${i}`)) }
+    const ids = repo.clearHistory('')
+    expect(ids).toHaveLength(3000)
+    expect(repo.historyCount()).toBe(0)
+    repo.restoreMany(ids)
+    expect(repo.historyCount()).toBe(3000)
+  })
+  test('clearPreview counts and samples at most 3 titles, newest first', () => {
+    const { repo } = seed()
+    expect(repo.clearPreview('git')).toEqual({ count: 3, samples: ['ab git', 'git log', 'git status'] })
+    const all = repo.clearPreview('')
+    expect(all.count).toBe(4)
+    expect(all.samples).toEqual(['ab git', 'hello world', 'git log'])
+    expect(repo.clearPreview('zzzz')).toEqual({ count: 0, samples: [] })
+  })
+  test('historyCount excludes pinned, snippets and deleted', () => {
+    const { repo, a } = seed()
+    expect(repo.historyCount()).toBe(4)
+    repo.softDelete(a)
+    expect(repo.historyCount()).toBe(3)
+  })
+})
+
