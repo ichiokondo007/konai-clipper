@@ -190,4 +190,24 @@ describe('GnomeShortcuts', () => {
     expect(await g.registerDefault(CMD)).toBeNull()
     expect(await g.ensureOnStart({ command: CMD, offered: false })).toEqual({ accelerator: null, offered: false })
   })
+
+  test('ensureOnStart still returns the found binding when fixing the command fails', async () => {
+    const f = fakeGsettings()
+    putCustom(f.data, [slot('custom0')], { [slot('custom0')]: { name: 'k', command: 'old --toggle konai', binding: '<Super>c' } })
+    const run: GsettingsRun = async (args) => {
+      if (args[0] === 'set') throw new Error('readonly')
+      return f.run(args)
+    }
+    const g = new GnomeShortcuts(run)
+    expect(await g.ensureOnStart({ command: CMD, offered: false })).toEqual({ accelerator: 'Super+C', offered: false })
+  })
+
+  test('registerDefault with a path ignores that binding in conflicts and writes to it', async () => {
+    const f = fakeGsettings()
+    putCustom(f.data, [slot('custom0')], { [slot('custom0')]: { name: 'konai', command: "'x' --toggle", binding: '<Primary><Alt>v' } })
+    const g = new GnomeShortcuts(f.run)
+    expect(await g.registerDefault(CMD, slot('custom0'))).toBe('Control+Alt+V')
+    expect(f.data.get(`${CUSTOM}:${slot('custom0')}\tcommand`)).toContain('--toggle')
+    expect(f.data.get(`${MEDIA}\tcustom-keybindings`)).toBe(`['${slot('custom0')}']`)
+  })
 })

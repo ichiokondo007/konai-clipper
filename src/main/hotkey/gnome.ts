@@ -135,7 +135,13 @@ export class GnomeShortcuts {
       if (!(await this.available())) return { accelerator: null, offered }
       const own = await this.findOwn()
       if (own) {
-        if (own.command !== command) await this.setCommand(own.path, command)
+        if (own.command !== command) {
+          try {
+            await this.setCommand(own.path, command)
+          } catch {
+            /* コマンドを直せなくても、見つかったキーは返す */
+          }
+        }
         return { accelerator: fromGnome(own.binding), offered }
       }
       if (offered) return { accelerator: null, offered }
@@ -145,12 +151,12 @@ export class GnomeShortcuts {
     }
   }
 
-  /** 空いている既定キーを登録してその accelerator を返す。全部重なる・失敗したときは null */
-  async registerDefault(command: string): Promise<string | null> {
+  /** 空いている既定キーを登録してその accelerator を返す。全部重なる・失敗したときは null。path の項目は重なりの検査から除く */
+  async registerDefault(command: string, path: string = OWN_PATH): Promise<string | null> {
     try {
       for (const accel of DEFAULT_ACCELERATORS) {
-        if (await this.conflict(accel)) continue
-        await this.register(accel, command)
+        if (await this.conflict(accel, path)) continue
+        await this.register(accel, command, path)
         return accel
       }
     } catch {

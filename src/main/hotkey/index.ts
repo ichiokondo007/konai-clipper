@@ -10,12 +10,18 @@ export function hotkeyPlan(settings: Settings, env: NodeJS.ProcessEnv, platform:
   return settings.hotkeyMode === 'double-shift' ? 'uiohook' : 'accelerator'
 }
 
-/** Registers the configured hotkey and returns a function that undoes it. */
-export function setupHotkey(settings: Settings, toggle: () => void, log: (...a: unknown[]) => void = () => {}): () => void {
+export interface HotkeyRegistration {
+  /** false: the OS refused the key (or nothing is registered on this session) */
+  ok: boolean
+  dispose: () => void
+}
+
+/** Registers the configured hotkey; `dispose` undoes it. uiohook starts asynchronously, so it is reported ok unless it throws synchronously. */
+export function setupHotkey(settings: Settings, toggle: () => void, log: (...a: unknown[]) => void = () => {}): HotkeyRegistration {
   const plan = hotkeyPlan(settings, process.env, process.platform)
   if (plan === 'none') {
     log('hotkey: Wayland session, nothing registered; bind `konai-clipper --toggle` to an OS shortcut')
-    return () => {}
+    return { ok: false, dispose: () => {} }
   }
   if (plan === 'accelerator') {
     const accel = settings.accelerator
@@ -27,12 +33,13 @@ export function setupHotkey(settings: Settings, toggle: () => void, log: (...a: 
     }
     if (!ok) {
       log('hotkey: could not register accelerator', accel)
-      return () => {}
+      return { ok: false, dispose: () => {} }
     }
-    return () => globalShortcut.unregister(accel)
+    return { ok: true, dispose: () => globalShortcut.unregister(accel) }
   }
 
   let disposed = false
+  const ok = true
   let stop: (() => void) | undefined
   import('uiohook-napi')
     .then(({ uIOhook, UiohookKey }) => {
@@ -63,9 +70,12 @@ export function setupHotkey(settings: Settings, toggle: () => void, log: (...a: 
       }
     })
     .catch((err) => log('hotkey: uiohook failed to start', err))
-  return () => {
-    disposed = true
-    stop?.()
-    stop = undefined
+  return {
+    ok,
+    dispose: () => {
+      disposed = true
+      stop?.()
+      stop = undefined
+    }
   }
 }
