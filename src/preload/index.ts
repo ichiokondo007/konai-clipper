@@ -23,6 +23,16 @@ const api: ClipperApi = {
   isPinned: () => ipcRenderer.invoke('window:isPinned'),
   resizeBy: (dx, dy) => ipcRenderer.invoke('window:resizeBy', dx, dy),
   getSettings: () => ipcRenderer.invoke('settings:get'),
+  hotkeyStatus: () => ipcRenderer.invoke('hotkey:status'),
+  setHotkey: (mode, accelerator) => ipcRenderer.invoke('hotkey:set', { mode, accelerator }),
+  resetHotkey: () => ipcRenderer.invoke('hotkey:reset'),
+  setRecording: (on) => ipcRenderer.invoke('hotkey:recording', on),
+  updateSettings: (p) => ipcRenderer.invoke('settings:update', p),
+  retentionPreview: (maxItems, maxDays) => ipcRenderer.invoke('history:retentionPreview', { maxItems, maxDays }),
+  clearPreview: (keyword) => ipcRenderer.invoke('history:clearPreview', keyword),
+  clearHistory: (keyword) => ipcRenderer.invoke('history:clear', keyword),
+  restoreMany: (ids) => ipcRenderer.invoke('items:restoreMany', ids),
+  historyCount: () => ipcRenderer.invoke('history:count'),
   saveImage: (id) => ipcRenderer.invoke('items:saveImage', id),
   setItemPinned: (id, on) => ipcRenderer.invoke('items:setPinned', id, on),
   makeSnippet: (id, folderId) => ipcRenderer.invoke('items:makeSnippet', id, folderId),
@@ -37,7 +47,9 @@ const api: ClipperApi = {
   fileUrl,
   onItemsChanged: (cb) => subscribe('items:changed', cb),
   onShown: (cb) => subscribe('window:shown', cb),
-  onThemeChanged: (cb) => subscribe<['dark' | 'light']>('theme:changed', cb)
+  onThemeChanged: (cb) => subscribe<['dark' | 'light']>('theme:changed', cb),
+  onSettingsChanged: (cb) => subscribe('settings:changed', cb),
+  onOpenSettings: (cb) => subscribe('settings:open', cb)
 }
 
 contextBridge.exposeInMainWorld('clipper', api)

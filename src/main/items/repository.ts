@@ -1,7 +1,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
 import {
-  CATEGORIES, type Category, type CategoryCounts, type Item, type ItemKind, type SearchQuery, type SnippetUndo
+  CATEGORIES, type Category, type CategoryCounts, type Item, type ItemKind, type SearchQuery, type SnippetUndo, type ClearPreview
 } from '@shared/types'
 import type { Db } from '../db/connection'
 import { categoryOf } from './category'
@@ -146,15 +146,7 @@ export class ItemRepository {
   search(q: SearchQuery): Item[] {
     const where = ['deleted_at IS NULL', 'is_snippet = ?']
     const params: unknown[] = [q.tab === 'snippets' ? 1 : 0]
-    for (const term of q.text.split(/\s+/).filter(Boolean)) {
-      if ([...term].length >= 3) {
-        where.push('id IN (SELECT rowid FROM items_fts WHERE items_fts MATCH ?)')
-        params.push(`"${term.replace(/"/g, '""')}"`)
-      } else {
-        where.push(`search_text LIKE ? ESCAPE '\\'`)
-        params.push(`%${term.replace(/[\\%_]/g, (c) => '\\' + c)}%`)
-      }
-    }
+    this.addBodyTerms(q.text, where, params)
     if (q.category) {
       where.push('category = ?')
       params.push(q.category)
@@ -176,6 +168,63 @@ export class ItemRepository {
       .prepare(`SELECT ${COLS} FROM items WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ?`)
       .all(...params) as Row[]
     return rows.map((r) => this.toItem(r))
+  }
+
+  /** 本文の検索語の条件を where / params に足す。3 文字以上は全文検索、それ未満は部分一致 */
+  private addBodyTerms(text: string, where: string[], params: unknown[]): void {
+    for (const term of text.split(/\s+/).filter(Boolean)) {
+      if ([...term].length >= 3) {
+        where.push('id IN (SELECT rowid FROM items_fts WHERE items_fts MATCH ?)')
+        params.push(`"${term.replace(/"/g, '""')}"`)
+      } else {
+        where.push(`search_text LIKE ? ESCAPE '\\'`)
+        params.push(`%${term.replace(/[\\%_]/g, (c) => '\\' + c)}%`)
+      }
+    }
+  }
+
+  /** 「履歴を消す」の対象（履歴タブのピン以外の未削除行で、keyword に一致するもの） */
+  private clearTarget(keyword: string): { where: string; params: unknown[] } {
+    const where = ['deleted_at IS NULL', 'is_snippet = 0', 'is_pinned = 0']
+    const params: unknown[] = []
+    this.addBodyTerms(keyword, where, params)
+    return { where: where.join(' AND '), params }
+  }
+
+  clearPreview(keyword: string): ClearPreview {
+    const { where, params } = this.clearTarget(keyword)
+    const { sqlite } = this.db
+    const count = (sqlite.prepare(`SELECT COUNT(*) AS n FROM items WHERE ${where}`).get(...params) as { n: number }).n
+    const samples = (
+      sqlite
+        .prepare(`SELECT title FROM items WHERE ${where} ORDER BY last_used_at DESC, id DESC LIMIT 3`)
+        .all(...params) as { title: string }[]
+    ).map((r) => r.title)
+    return { count, samples }
+  }
+
+  /** 対象を論理削除し、その id を返す（60 秒以内なら restoreMany で戻せる） */
+  clearHistory(keyword: string): number[] {
+    const { where, params } = this.clearTarget(keyword)
+    const { sqlite } = this.db
+    return sqlite.transaction(() => {
+      const ids = (sqlite.prepare(`SELECT id FROM items WHERE ${where}`).all(...params) as { id: number }[]).map((r) => r.id)
+      const upd = sqlite.prepare('UPDATE items SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL')
+      const t = this.now()
+      for (const id of ids) upd.run(t, id)
+      return ids
+    })()
+  }
+
+  restoreMany(ids: number[]): void {
+    this.db.sqlite.transaction(() => {
+      for (const id of ids) this.restore(id)
+    })()
+  }
+
+  /** ピン・スニペット以外の未削除の件数 */
+  historyCount(): number {
+    return (this.db.sqlite.prepare('SELECT COUNT(*) AS n FROM items WHERE deleted_at IS NULL AND is_snippet = 0 AND is_pinned = 0').get() as { n: number }).n
   }
 
   /** category が NULL の行（列追加前に保存された行）を最大 batch 件埋め、埋めた件数を返す。 */

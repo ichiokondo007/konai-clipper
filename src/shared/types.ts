@@ -89,6 +89,16 @@ export interface ClipperApi {
   isPinned(): Promise<boolean>
   resizeBy(dx: number, dy: number): Promise<void> // サイズ変更グリップ。最小サイズで止まる
   getSettings(): Promise<Settings>
+  hotkeyStatus(): Promise<HotkeyStatus>
+  setHotkey(mode: Settings['hotkeyMode'], accelerator?: string): Promise<HotkeySetResult>
+  resetHotkey(): Promise<HotkeySetResult>
+  setRecording(on: boolean): Promise<void>           // キー記録中の保護（呼び出しキーでウィンドウを閉じない）
+  updateSettings(p: SettingsPatch): Promise<Settings> // 検証・丸め後の値を返す
+  retentionPreview(maxItems: number, maxDays: number): Promise<number> // 今すぐ消える件数
+  clearPreview(keyword: string): Promise<ClearPreview>
+  clearHistory(keyword: string): Promise<number[]>   // 論理削除した id
+  restoreMany(ids: number[]): Promise<void>
+  historyCount(): Promise<number>                    // ピン・スニペット以外の未削除の件数
   saveImage(id: number): Promise<{ ok: boolean; canceled?: boolean }> // 画像を名前を付けて保存。ウィンドウは閉じない
   setItemPinned(id: number, on: boolean): Promise<void>                       // 項目の ★（ウィンドウの固定表示 setPinned とは別）
   makeSnippet(id: number, folderId: number | null): Promise<SnippetUndo | null> // スニペットに登録（ピンは外れる）。失敗は null
@@ -104,4 +114,6 @@ export interface ClipperApi {
   onItemsChanged(cb: () => void): () => void   // 解除関数を返す
   onShown(cb: () => void): () => void          // ウィンドウ表示のたび（検索欄リセット用）
   onThemeChanged(cb: (t: 'dark' | 'light') => void): () => void
+  onSettingsChanged(cb: (s: Settings) => void): () => void
+  onOpenSettings(cb: () => void): () => void
 }

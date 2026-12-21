@@ -21,7 +21,7 @@ import { ImageStore } from './images/store'
 import { registerIpc } from './ipc'
 import { FolderRepository } from './items/folders'
 import { ItemRepository } from './items/repository'
-import { prune } from './items/retention'
+import { prune, retentionPreview } from './items/retention'
 import { dataPaths } from './paths'
 import { registerClipProtocol, registerClipScheme } from './protocol'
 import { loadSettings, trySaveSettings } from './settings'
@@ -164,6 +164,21 @@ function start(): void {
       return 'failed'
     }
   }
+  // 呼び出し（ホットキー・--toggle・トレイ）はすべて manager.onToggle を通す。IPC もここを通す
+  const hotkeys = new HotkeyManager({
+    getSettings: () => settings,
+    updateSettings,
+    toggle: toggleWindow,
+    gnome: process.platform === 'linux' ? new GnomeShortcuts(execGsettings) : null,
+    command: launchCommand(),
+    register: (s, toggle) => setupHotkey(s, toggle, debug)
+  })
+  setOnHide(() => hotkeys.setRecording(false)) // 隠す（IPC・ぼかし・切り替え）で記録中の保護を解除
+
+  // hotkey:* は start() の完了を待って答える。start はトレイ作成後に呼ぶので、待ち合わせは先に作っておく
+  let releaseHotkeys!: () => void
+  const hotkeysReady = new Promise<void>((r) => (releaseHotkeys = r))
+
   registerIpc({
     repo,
     folders,
@@ -176,19 +191,11 @@ function start(): void {
     setPinned,
     isPinned,
     resizeBy,
-    saveImageAs
+    saveImageAs,
+    hotkeys,
+    hotkeysReady,
+    retentionPreview: (maxItems, maxDays) => retentionPreview(db, Date.now(), { maxItems, maxDays })
   })
-
-  // 呼び出し（ホットキー・--toggle・トレイ）はすべて manager.onToggle を通す。Task 4 が IPC をつなぐ
-  const hotkeys = new HotkeyManager({
-    getSettings: () => settings,
-    updateSettings,
-    toggle: toggleWindow,
-    gnome: process.platform === 'linux' ? new GnomeShortcuts(execGsettings) : null,
-    command: launchCommand(),
-    register: (s, toggle) => setupHotkey(s, toggle, debug)
-  })
-  setOnHide(() => hotkeys.setRecording(false)) // 隠す（IPC・ぼかし・切り替え）で記録中の保護を解除
 
   const applyAutostart = (): void => {
     if (app.isPackaged) setAutostart(settings.autostart) // dev runs would register the bare electron binary
@@ -204,7 +211,10 @@ function start(): void {
     }
   })
   applyAutostart()
-  hotkeys.start().catch((err) => debug('hotkey start failed', err))
+  hotkeys
+    .start()
+    .catch((err) => debug('hotkey start failed', err))
+    .finally(releaseHotkeys)
 
   launches.attach((argv) => {
     debug('second-instance argv', argv.slice(1).join(' '))
